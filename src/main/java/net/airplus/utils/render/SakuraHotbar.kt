@@ -21,11 +21,11 @@ import java.awt.Color
  *
  * 切换槽位时选中边框与 glow 以 Rise 0.03/ms 插值平滑滑向新槽位（过渡动画）。
  *
- * 布局（ScaledResolution 单位，比 LB/Rise 的 182x22 更紧凑）：
- * - 外框  : 158x22（内区 152x16 + 3px 边框），底边贴屏幕底，圆角 = Sakura-Radius
- * - 槽位  : 9 x 16x16 连续排列（间隙 1px），每格 1px 粉色圆角细边框
+ * 布局（ScaledResolution 单位，整体量级与 Rise 的 182x22 对齐）：
+ * - 外框  : 182x22（内区 176x16 + 3px 边框），底边贴屏幕底，圆角 = Sakura-Radius
+ * - 槽位  : 9 x 16x16 排列（间隙 4px，槽距 20 = Rise/原版槽距），每格 1px 粉色圆角细边框
  * - 选中格: 边框加宽至 2px 且不透明度拉满 + 四层 glow 外扩（最远 11px）
- * - 物品  : 16px 原始尺寸 + 0.8 中心缩放（在 16px 格内留呼吸位），保留原版拿起 squash 动画
+ * - 物品  : 16px 原始尺寸无缩放，保留原版拿起 squash 动画
  *
  * 渲染阶段与 RiseHotbar 相同：
  * - BLUR → [HudBlur.blur]（开关控制，遮罩 = 外框圆角矩形，与同帧 HUD 组件共享模糊快照）
@@ -50,13 +50,12 @@ object SakuraHotbar : MinecraftInstance {
 
     // ---- 布局常量 ----
     private const val BORDER = 3F                 // 外框厚度
-    private const val OUTER_WIDTH = 158F          // 152 + 2 * 3
+    private const val OUTER_WIDTH = 182F          // 176 + 2 * 3
     private const val OUTER_HEIGHT = 22F          // 16 + 2 * 3
     private const val CELL = 16F
-    private const val CELL_GAP = 1F
+    private const val CELL_GAP = 4F
     private const val SLOTS = 9
     private const val SLOT_RADIUS = 2.5F
-    private const val ITEM_SCALE = 0.8F
 
     // 3px 外框 ring：外层填粉色、内层填深色底（内层挖空即得圆角边框，AA 着色器保证边缘平滑）
     private const val INNER_BG_ALPHA = 90
@@ -88,7 +87,7 @@ object SakuraHotbar : MinecraftInstance {
         val ix2 = ox2 - BORDER
         val iy2 = oy2 - BORDER
 
-        // 9 格连续排列（间隙 1px）：9*16 + 8*1 = 152 恰好铺满内区
+        // 9 格排列（间隙 4px）：9*16 + 8*4 = 176 恰好铺满内区，槽距 20 与 Rise/原版一致
         val pitch = CELL + CELL_GAP
         fun cellX(j: Int) = ix1 + j * pitch
         val cellY1 = iy1
@@ -153,8 +152,8 @@ object SakuraHotbar : MinecraftInstance {
         GL11.glEnable(GL11.GL_DEPTH_TEST)
         GL11.glPopMatrix()
 
-        // ---- 物品（0.8 中心缩放 + squash 动画 + 原版数量/耐久 overlay）----
-        HotbarItems.render(player, partialTicks, true, ITEM_SCALE) { j ->
+        // ---- 物品（16px 原始尺寸无缩放 + squash 动画 + 原版数量/耐久 overlay）----
+        HotbarItems.render(player, partialTicks, true) { j ->
             Pair((cellX(j) + CELL / 2F - 8F).toInt(), (cellY1 + CELL / 2F - 8F).toInt())
         }
     }

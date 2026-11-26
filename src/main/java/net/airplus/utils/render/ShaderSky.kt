@@ -42,10 +42,15 @@ object ShaderSky : MinecraftInstance {
 
     private const val FOG_RESOURCE = "/assets/minecraft/airplus/shader/fragment/skyfog.frag"
     private const val FOG_VERTEX = "#version 120\nvoid main(){ gl_Position = gl_Vertex; }"
+    /** Color 模式的纯色 quad fragment（与 Shader/雾化带同款「gl_Position = gl_Vertex」矩阵无关顶点） */
+    private const val COLOR_FRAG =
+        "#version 120\nuniform vec4 u_color;\nvoid main(){ gl_FragColor = u_color; }"
 
-    // ---- 地平线雾化带着色器（-1 = 编译失败缓存）----
+    // ---- quad 程序（-1 = 编译失败缓存）----
     private var fogProgram = 0
     private var fogCompiled = false
+    private var colorProgram = 0
+    private var colorCompiled = false
 
     /** 天空渲染器实例（挂到 WorldProvider.skyRenderer） */
     private val skyHandler = object : IRenderHandler() {
@@ -123,14 +128,25 @@ object ShaderSky : MinecraftInstance {
         try {
             // ---- Pass 1: 天空主体（Color = GL 纯色直绘 / Shader = 菜单预设着色器）----
             if (Sky.type == "Color") {
-                val rgb = Sky.skyColors.color().rgb
-                GL11.glColor4f(
-                    ((rgb shr 16) and 0xFF) / 255f,
-                    ((rgb shr 8) and 0xFF) / 255f,
-                    (rgb and 0xFF) / 255f,
-                    ((rgb shr 24) and 0xFF) / 255f
-                )
-                drawFullscreenQuad()
+                // 固定管线 glColor + glVertex 会被世界相机的 modelview/projection 矩阵
+                // 变换出屏（天空绘制期矩阵处于相机姿态，(-1..1) 的 quad 落不到全屏），
+                // 必须与 Shader 模式一样走「gl_Position = gl_Vertex」的矩阵无关程序
+                val program = ensureColorProgram()
+                if (program > 0) {
+                    val rgb = Sky.skyColors.color().rgb
+                    GL20.glUseProgram(program)
+                    uniform4(
+                        program, "u_color",
+                        ((rgb shr 16) and 0xFF) / 255f,
+                        ((rgb shr 8) and 0xFF) / 255f,
+                        (rgb and 0xFF) / 255f,
+                        ((rgb shr 24) and 0xFF) / 255f
+                    )
+                    drawFullscreenQuad()
+                } else {
+                    // 编译失败：雾色兜底，避免黑屏
+                    drawFogFill(world, partialTicks)
+                }
             } else {
                 val program = MenuShaderBackground.getProgram(Sky.mode)
                 if (program > 0) {
@@ -225,6 +241,35 @@ object ShaderSky : MinecraftInstance {
         if (loc >= 0) GL20.glUniform3f(loc, a, b, c)
     }
 
+    private fun uniform4(program: Int, name: String, a: Float, b: Float, c: Float, d: Float) {
+        val loc = GL20.glGetUniformLocation(program, name)
+        if (loc >= 0) GL20.glUniform4f(loc, a, b, c, d)
+    }
+
+    /**
+     * 编译「gl_Position = gl_Vertex」quad 程序：顶点直落裁剪空间、与相机矩阵无关。
+     * 返回 program，失败抛异常由调用方缓存。
+     */
+    private fun compileQuadProgram(fragSource: String): Int {
+        val vertex = GL20.glCreateShader(GL20.GL_VERTEX_SHADER)
+        val pixel = GL20.glCreateShader(GL20.GL_FRAGMENT_SHADER)
+        GL20.glShaderSource(vertex, FOG_VERTEX)
+        GL20.glShaderSource(pixel, fragSource)
+        GL20.glCompileShader(vertex)
+        GL20.glCompileShader(pixel)
+        val linked = GL20.glCreateProgram()
+        GL20.glAttachShader(linked, vertex)
+        GL20.glAttachShader(linked, pixel)
+        GL20.glLinkProgram(linked)
+        GL20.glDeleteShader(vertex)
+        GL20.glDeleteShader(pixel)
+        if (GL20.glGetProgrami(linked, GL20.GL_LINK_STATUS) == GL11.GL_FALSE) {
+            GL20.glDeleteProgram(linked)
+            throw IllegalStateException(GL20.glGetProgramInfoLog(linked, 2048))
+        }
+        return linked
+    }
+
     /** 懒编译雾化带着色器；-1 = 失败缓存 */
     private fun ensureFogProgram(): Int {
         if (fogCompiled) return fogProgram
@@ -233,26 +278,22 @@ object ShaderSky : MinecraftInstance {
             val fragSource = ShaderSky::class.java.getResourceAsStream(FOG_RESOURCE)?.use { stream ->
                 stream.readBytes().toString(Charsets.UTF_8)
             } ?: return -1
-            val vertex = GL20.glCreateShader(GL20.GL_VERTEX_SHADER)
-            val pixel = GL20.glCreateShader(GL20.GL_FRAGMENT_SHADER)
-            GL20.glShaderSource(vertex, FOG_VERTEX)
-            GL20.glShaderSource(pixel, fragSource)
-            GL20.glCompileShader(vertex)
-            GL20.glCompileShader(pixel)
-            val linked = GL20.glCreateProgram()
-            GL20.glAttachShader(linked, vertex)
-            GL20.glAttachShader(linked, pixel)
-            GL20.glLinkProgram(linked)
-            GL20.glDeleteShader(vertex)
-            GL20.glDeleteShader(pixel)
-            if (GL20.glGetProgrami(linked, GL20.GL_LINK_STATUS) == GL11.GL_FALSE) {
-                GL20.glDeleteProgram(linked)
-                throw IllegalStateException(GL20.glGetProgramInfoLog(linked, 2048))
-            }
-            linked
+            compileQuadProgram(fragSource)
         } catch (e: Exception) {
             -1
         }
         return fogProgram
+    }
+
+    /** 懒编译 Color 模式纯色 quad 程序；-1 = 失败缓存 */
+    private fun ensureColorProgram(): Int {
+        if (colorCompiled) return colorProgram
+        colorCompiled = true
+        colorProgram = try {
+            compileQuadProgram(COLOR_FRAG)
+        } catch (e: Exception) {
+            -1
+        }
+        return colorProgram
     }
 }

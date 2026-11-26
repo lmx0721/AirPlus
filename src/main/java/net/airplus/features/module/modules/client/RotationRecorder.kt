@@ -84,10 +84,29 @@ object RotationRecorder : Module("RotationRecorder", Category.CLIENT, gameDetect
         get() = (combatGapValue.get() * 20f).toLong().coerceAtLeast(1L)
 
     /**
-     * 段质量检查倍数：整段累计旋转角（逐 tick 合角求和）> 段首 needed × 该倍数 →
-     * 该段的旋转量远超「转到目标所需」，判定为乱甩/乱看 junk，整段舍弃。
+     * 段质量检查倍数：整段累计旋转角（逐 tick 合角求和）> max(段基线 needed, 段内最大
+     * needed) × 该倍数 → 该段的旋转量远超「转到目标所需」，判定为乱甩/乱看 junk，
+     * 整段舍弃。参照取段内最大 needed（而非只看段首）：追移动目标时段内 needed 增大
+     * 是正常的，参照随之放宽，纯乱甩仍然会被抓。
      */
-    private const val ROTATION_NEEDED_MAX_RATIO = 1.3f
+    private val rotationRatioMaxValue = float("RotationRatioMax", 1.3f, 1f..3f) { combatMode }
+
+    /**
+     * 偏离目标持续检测阈值（度）：段内（攻击后窗口）needed 超过 max(该值, 段基线 × 2)
+     * 连续 [offTargetSpikeTicksValue] tick → 判定为「打一半转向其他方向乱看」，
+     * 整段立即舍弃。段基线 = 攻击 tick 的剩余差（刚命中目标时的状态，通常很小）。
+     */
+    private val offTargetSpikeDegValue = float("OffTargetSpike", 12f, 5f..60f, "°") { combatMode }
+
+    /** 偏离目标持续多少 tick 触发整段舍弃（见 [offTargetSpikeDegValue]）。 */
+    private val offTargetSpikeTicksValue = int("OffTargetSpikeTicks", 5, 2..20) { combatMode }
+
+    /**
+     * 段结算 on-target 占比下限：段内攻击后窗口样本中 scene==TRACK（准星压在实体上，
+     * 录制端观测真值）的占比低于该值 → 大部分时间没在看目标，判定为脏段舍弃。
+     * 只统计攻击后样本（预滚本来就大多不在目标上，不参与）。0 = 关闭。
+     */
+    private val minOnTargetFractionValue = float("MinOnTargetFraction", 0.15f, 0f..1f) { combatMode }
 
     /** 舍弃段数据时在聊天栏输出原因（排查采集过滤逻辑用）。 */
     private val debugDiscardValue = boolean("DebugDiscard", false) { combatMode }
@@ -285,6 +304,24 @@ object RotationRecorder : Module("RotationRecorder", Category.CLIENT, gameDetect
      */
     private val pendingSegment = ArrayList<TickSample>()
 
+    /** 当前未决段基线 needed：攻击 tick（段内首个窗口样本）的剩余差，刚命中目标时的状态。 */
+    private var segmentBaseNeeded = 0f
+
+    /** 未决段攻击后窗口样本数（预滚样本不计入）。 */
+    private var pendingWindowTicks = 0
+
+    /** 未决段攻击后窗口样本中 scene==TRACK（准星压在实体上）的样本数。 */
+    private var pendingTrackTicks = 0
+
+    /** 未决段内连续偏离目标（needed 超过 spike 阈值）的 tick 计数。 */
+    private var offTargetSpikeCount = 0
+
+    /**
+     * 当前未决段是否为「换目标转火」段：段开起后攻击了与段目标不同的实体
+     * → 偏离旧目标的乱看数据质量差，结算时整段舍弃（开新段）。
+     */
+    private var pendingTargetSwitch = false
+
     /** 上一条写入 buffer 的是否为真实样本：false = 当前在段之外（终止零样本只写一次）。 */
     private var lastFlushValid = false
 
@@ -349,6 +386,11 @@ object RotationRecorder : Module("RotationRecorder", Category.CLIENT, gameDetect
         }
         preBuffer.clear()
         pendingSegment.clear()
+        segmentBaseNeeded = 0f
+        pendingWindowTicks = 0
+        pendingTrackTicks = 0
+        offTargetSpikeCount = 0
+        pendingTargetSwitch = false
         accYaw = 0f
         accPitch = 0f
         lastFlushValid = false
@@ -468,6 +510,11 @@ object RotationRecorder : Module("RotationRecorder", Category.CLIENT, gameDetect
         // entityDist 与瞄准点以它为基准，而不是「最近任意生物」—— 团战/多人场景下
         // 最近实体可能是队友或旁观者，needed/entityDist 会指向噪声目标污染训练数据。
         if (event.targetEntity is EntityLivingBase && event.targetEntity !== mc.thePlayer) {
+            // 换目标转火标记：本次攻击的实体与当前段目标不同 → 上一段（本次攻击收尾）
+            // 中途转向了别的目标，偏离旧目标期间的乱看数据判定为脏段，结算时舍弃。
+            if (combatMode && combatTarget != null && event.targetEntity !== combatTarget) {
+                pendingTargetSwitch = true
+            }
             combatTarget = event.targetEntity
         }
     }
@@ -1366,17 +1413,55 @@ object RotationRecorder : Module("RotationRecorder", Category.CLIENT, gameDetect
         // Combat 段录制：段内（距上次攻击 ≤ combatGapValue 秒）→ 录入未决段；段外 → 预滚缓冲
         if (inWindow) {
             // 本 tick 刚发生攻击且已有未决段：本次攻击 = 上一段（攻击 N → 攻击 N+1）
-            // 的收尾 —— 先按质量检查结算上一段，再开新段
+            // 的收尾 —— 先按质量检查结算上一段，再开新段。换目标转火段直接舍弃。
             if (lastAttackTick == tickCounter && pendingSegment.isNotEmpty()) {
-                finalizePendingSegment(gcd, terminate = false, checkQuality = true, reason = "下一次攻击结算")
+                if (pendingTargetSwitch) {
+                    discardPendingSegment(gcd, "换目标转火（偏离旧目标乱看）")
+                } else {
+                    finalizePendingSegment(gcd, terminate = false, checkQuality = true, reason = "下一次攻击结算")
+                }
+                pendingTargetSwitch = false
             }
             // 段未开始（攻击 tick 开段 / 上一段刚被结算或舍弃）：先补录预滚的
             // 攻击前样本，衔接成完整甩头段
             if (pendingSegment.isEmpty()) {
                 pendingSegment.addAll(preBuffer)
                 preBuffer.clear()
+                // 段基线 = 攻击 tick（本 tick 样本，见下方 add）的剩余差 ——
+                // 刚命中目标时准星就在 hitbox 附近，偏离检测以此为参照
+                segmentBaseNeeded = neededDiff
+                pendingWindowTicks = 0
+                pendingTrackTicks = 0
+                offTargetSpikeCount = 0
             }
             pendingSegment.add(sample)
+            pendingWindowTicks++
+            if (scene == AimScene.TRACK) pendingTrackTicks++
+
+            // 偏离目标持续检测（脏数据主源：打一半乱看/找队友/看风景）：
+            // needed 超过 max(OffTargetSpike, 段基线 × 2) 连续 OffTargetSpikeTicks tick
+            // → 整段立即舍弃，本 tick 样本滚动进预滚供下一次攻击开段补录
+            val spikeThreshold = maxOf(offTargetSpikeDegValue.get(), segmentBaseNeeded * 2f)
+            if (neededDiff > spikeThreshold) {
+                offTargetSpikeCount++
+                if (offTargetSpikeCount >= offTargetSpikeTicksValue.get()) {
+                    discardPendingSegment(
+                        gcd,
+                        "连续 $offTargetSpikeCount tick 偏离目标 " +
+                            "(needed ${neededDiff.roundToInt()}° > 阈值 ${spikeThreshold.roundToInt()}°)"
+                    )
+                    preBuffer.addLast(sample)
+                    while (preBuffer.size > PRE_ROLL_TICKS) {
+                        preBuffer.removeFirst()
+                        prerollDroppedTicks++
+                    }
+                    accYaw = 0f
+                    accPitch = 0f
+                    return
+                }
+            } else {
+                offTargetSpikeCount = 0
+            }
         } else {
             // 攻击预滚：窗口外样本滚入缓冲（只留最近 PRE_ROLL_TICKS 条），
             // 攻击发生、开新段时补录 —— 第一击之前的甩头段不再整段丢失
@@ -1391,26 +1476,50 @@ object RotationRecorder : Module("RotationRecorder", Category.CLIENT, gameDetect
     }
 
     /**
-     * 结算未决段：通过质量检查（[checkQuality]，整段累计旋转 ≤ 段首 needed ×
-     * [ROTATION_NEEDED_MAX_RATIO]）后写入主缓冲。[terminate] = 段在此真正结束
-     * （击杀/接管/手动停止）→ 追加段落终止标记；false = 由下一次攻击衔接（连续
-     * 连击数据保持连续，不插终止标记）。质量检查不过 → 整段舍弃（[discardPendingSegment]）。
+     * 结算未决段：通过质量检查（[checkQuality]，见下方两道门）后写入主缓冲。
+     * [terminate] = 段在此真正结束（击杀/接管/手动停止）→ 追加段落终止标记；false =
+     * 由下一次攻击衔接（连续连击数据保持连续，不插终止标记）。质量检查不过 → 整段
+     * 舍弃（[discardPendingSegment]）。
+     *
+     * 质量门 1（旋转量上限）：整段累计旋转角 > max(段基线 needed, 段内最大 needed) ×
+     * [rotationRatioMaxValue] → 旋转量远超「转到目标所需」= 乱甩/乱看。
+     * 质量门 2（on-target 占比）：攻击后窗口样本中 scene==TRACK 占比 <
+     * [minOnTargetFractionValue] → 大部分时间没在看目标。
      */
     private fun finalizePendingSegment(gcd: Float, terminate: Boolean, checkQuality: Boolean, reason: String) {
         if (pendingSegment.isEmpty()) return
 
         if (checkQuality) {
             var rotation = 0f
-            for (s in pendingSegment) rotation += hypot(s.yawDelta, s.pitchDelta)
-            val first = pendingSegment.first()
-            val needed = hypot(first.neededYaw, first.neededPitch)
-            // 段首 needed 过小（开段时准星已压在目标上）时比值无意义，跳过检查
+            var maxNeeded = 0f
+            for (s in pendingSegment) {
+                rotation += hypot(s.yawDelta, s.pitchDelta)
+                maxNeeded = maxOf(maxNeeded, hypot(s.neededYaw, s.neededPitch))
+            }
+            // 参照取 max(段基线, 段内最大 needed)：追移动目标时段内 needed 增大是正常的，
+            // 参照随之放宽；基线过小（开段时准星已压在目标上）时比值无意义，跳过检查
             // —— 保住「追踪后点击」这类 TRACK 段，避免任何微小旋转都被判超
-            if (needed >= 1f && rotation > needed * ROTATION_NEEDED_MAX_RATIO) {
+            val reference = maxOf(segmentBaseNeeded, maxNeeded)
+            if (reference >= 1f && rotation > reference * rotationRatioMaxValue.get()) {
                 discardPendingSegment(
                     gcd,
-                    "整段旋转 ${rotation.roundToInt()}° > 段首 needed ${needed.roundToInt()}° × " +
-                        "${ROTATION_NEEDED_MAX_RATIO}（$reason）"
+                    "整段旋转 ${rotation.roundToInt()}° > 参照 needed ${reference.roundToInt()}° × " +
+                        "${rotationRatioMaxValue.get()}（$reason）"
+                )
+                return
+            }
+
+            // on-target 占比门：只统计攻击后窗口样本（预滚本来就大多不在目标上）。
+            // TRACK = 录制端 scene 观测真值（准星压在实体上且可见），攻击 tick 必然
+            // 在目标上，长时间乱看的段占比显著偏低。
+            val fractionGate = minOnTargetFractionValue.get()
+            if (fractionGate > 0f && pendingWindowTicks > 0 &&
+                pendingTrackTicks.toFloat() / pendingWindowTicks < fractionGate
+            ) {
+                discardPendingSegment(
+                    gcd,
+                    "on-target 占比 ${pendingTrackTicks * 100 / pendingWindowTicks.coerceAtLeast(1)}% < " +
+                        "${(fractionGate * 100).toInt()}%（$reason）"
                 )
                 return
             }
@@ -1424,18 +1533,28 @@ object RotationRecorder : Module("RotationRecorder", Category.CLIENT, gameDetect
                 }
             }
         }
-        pendingSegment.clear()
+        resetPendingState()
         lastFlushValid = !terminate
     }
 
     /** 舍弃未决段：直接丢弃（未决数据从未进 [buffer]），并补写段落终止标记防止上一段与后续数据被并成一段。 */
     private fun discardPendingSegment(gcd: Float, reason: String) {
         val ticks = pendingSegment.size
-        pendingSegment.clear()
+        resetPendingState()
         writeSegmentTerminator(gcd)
         if (debugDiscardValue.get() && ticks > 0) {
             chat("§7[§bAI Aim§7] §cDiscarded §f$ticks§c ticks §7($reason)")
         }
+    }
+
+    /** 清空未决段与其质量跟踪状态（基线 needed / 窗口计数 / spike 计数 / 换目标标记）。 */
+    private fun resetPendingState() {
+        pendingSegment.clear()
+        segmentBaseNeeded = 0f
+        pendingWindowTicks = 0
+        pendingTrackTicks = 0
+        offTargetSpikeCount = 0
+        pendingTargetSwitch = false
     }
 
     /**

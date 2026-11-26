@@ -17,11 +17,11 @@ import java.awt.Color
  * Grid 主题热栏：每个槽位是独立的方格（圆角小方块 + 细边框），整体排成一行
  * 看起来是一个整体；底部有一条可自定义颜色的横线在被选槽位下方平滑滑动。
  *
- * 布局（ScaledResolution 单位，比 LB/Rise 的 182x22 更紧凑）：
- * - 槽位  : 16x16，间隙 2，共 9 格（总宽 160），水平居中，底边贴屏幕底
+ * 布局（ScaledResolution 单位，整体量级与 Rise 的 182x22 对齐）：
+ * - 槽位  : 18x18，间隙 2（槽距 20 = Rise/原版槽距），共 9 格（总宽 178），水平居中，底边贴屏幕底
  * - 底衬  : 整行 bounding rect 的低透明度圆角衬底（把独立方格"焊"成一个整体）
  * - 选中线: 高 2，宽与槽位对齐，位于整行最底部，按 Rise 0.03/ms 插值滑动
- * - 物品  : 16px 原始尺寸 + 0.85 中心缩放（在 16px 格内留呼吸位），保留原版拿起 squash 动画
+ * - 物品  : 16px 原始尺寸无缩放（在 18px 格内居中），保留原版拿起 squash 动画
  *
  * 渲染阶段与 RiseHotbar 相同：
  * - BLUR → [HudBlur.blur]（开关控制，遮罩 = 整行圆角矩形，与同帧 HUD 组件共享模糊快照）
@@ -42,14 +42,13 @@ object GridHotbar : MinecraftInstance {
     }
 
     // ---- 布局常量 ----
-    private const val SLOT = 16F
+    private const val SLOT = 18F
     private const val GAP = 2F
     private const val SLOTS = 9
-    private const val BAR_WIDTH = SLOTS * SLOT + (SLOTS - 1) * GAP   // 160
+    private const val BAR_WIDTH = SLOTS * SLOT + (SLOTS - 1) * GAP   // 178
     private const val SLOT_RADIUS = 3F
     private const val BAR_RADIUS = 5F
     private const val LINE_HEIGHT = 2F
-    private const val ITEM_SCALE = 0.85F
 
     // 方格细边框（低透明度白，只在模糊/深色底上勾出格子轮廓）
     private val slotBorderColor = Color(255, 255, 255, 28).rgb
@@ -110,8 +109,8 @@ object GridHotbar : MinecraftInstance {
         GL11.glEnable(GL11.GL_DEPTH_TEST)
         GL11.glPopMatrix()
 
-        // ---- 物品（0.85 中心缩放 + squash 动画 + 原版数量/耐久 overlay）----
-        HotbarItems.render(player, partialTicks, true, ITEM_SCALE) { j ->
+        // ---- 物品（16px 原始尺寸无缩放 + squash 动画 + 原版数量/耐久 overlay）----
+        HotbarItems.render(player, partialTicks, true) { j ->
             val sx = barX1 + j * (SLOT + GAP)
             Pair((sx + SLOT / 2F - 8F).toInt(), (slotY1 + SLOT / 2F - 8F).toInt())
         }

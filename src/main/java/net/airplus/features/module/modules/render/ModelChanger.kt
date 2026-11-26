@@ -8,7 +8,8 @@ package net.airplus.features.module.modules.render
 import net.airplus.config.ListValue
 import net.airplus.features.module.Category
 import net.airplus.features.module.Module
-import net.airplus.file.FileManager
+import net.airplus.ui.client.hud.element.elements.Gif
+import net.airplus.utils.client.ClientUtils
 import net.airplus.utils.render.AnimatedImage
 import net.airplus.utils.render.drawWithTessellatorWorldRenderer
 import net.minecraft.client.model.ModelPig
@@ -38,9 +39,11 @@ import java.io.File
  * - Color：贴图染色（含 alpha，png/gif 透明通道按源像素与染色 alpha 混合），
  *   并按环境亮度调制，避免黑暗处全亮突兀；
  * - GIF 选择 / 图片 选择：MusicPlayer 同款「下拉框 + 目录扫描」——扫描客户端数据
- *   目录下 Image 文件夹（5s 节流 + 启用/选择变化时重扫，文件消失自动回退内置），
+ *   目录下 gif 文件夹（与 HUD Gif 组件共用同一目录，5s 节流 + 启用/选择变化时重扫，
+ *   文件消失自动回退内置），
  *   GIF 项从 .gif 文件选、图片项从 .png/.jpg/.jpeg 文件选；不选则用 jar 内置资源
- *   （tomorin.gif / deobf.jpg），png/gif 保留 alpha。
+ *   （tomorin.gif / deobf.jpg），png/gif 保留 alpha；
+ * - Folder：按钮式设置，用系统文件管理器打开 gif 目录（与 HUD Gif 组件共用）。
  *
  * 应用点（全部由 mixin 调用，主线程渲染期执行，均为 O(1) 查表）：
  * - MixinRendererLivingEntity#doRender HEAD：Image/GIF 模式画 billboard 并 cancel；
@@ -83,10 +86,9 @@ object ModelChanger : Module("ModelChanger", Category.RENDER) {
     private const val BUILTIN_GIF = "默认 GIF"
     private const val BUILTIN_IMAGE = "默认 图片"
 
-    /** 扫描目录：客户端数据目录下的 Image 文件夹（MusicPlayer 同款扫描思路） */
-    private val imageDir: File by lazy {
-        File(FileManager.dir, "Image").apply { if (!exists()) mkdirs() }
-    }
+    /** 扫描目录：与 HUD Gif 组件共用客户端数据目录下的 gif 文件夹 */
+    private val imageDir: File
+        get() = Gif.gifDir
 
     private val imageExtensions = setOf("gif", "png", "jpg", "jpeg")
 
@@ -101,6 +103,9 @@ object ModelChanger : Module("ModelChanger", Category.RENDER) {
     private lateinit var gifPickValue: ListValue
     private lateinit var imagePickValue: ListValue
 
+    /** 按钮式设置：开启时用系统文件管理器打开 gif 文件夹，随后自动复位 */
+    private val folderValue = boolean("Folder", false)
+
     init {
         // MusicPlayer 同款：先赋值保住 ListValue 静态类型，再挂 onChanged（链式会丢失类型）
         gifPickValue = choices("GIF 选择", arrayOf(BUILTIN_GIF), BUILTIN_GIF)
@@ -112,6 +117,18 @@ object ModelChanger : Module("ModelChanger", Category.RENDER) {
         imagePickValue.onChanged {
             currentImagePick = it
             reloadImageSource()
+        }
+
+        // Folder：打开 GIF/图片存放目录（与 HUD Gif 组件共用，Gif.gifDir 懒加载时已 mkdirs）
+        folderValue.onChanged { opened ->
+            if (opened) {
+                folderValue.set(false)
+                try {
+                    java.awt.Desktop.getDesktop().open(imageDir)
+                } catch (e: Throwable) {
+                    ClientUtils.LOGGER.warn("[ModelChanger] Failed to open image folder: ${imageDir.absolutePath}", e)
+                }
+            }
         }
     }
 
@@ -248,7 +265,7 @@ object ModelChanger : Module("ModelChanger", Category.RENDER) {
         GlStateManager.popMatrix()
     }
 
-    /** 扫描 Image 目录并刷新下拉框（5s 节流）；选择失效自动回退内置，文件新增后自动生效。 */
+    /** 扫描 gif 目录并刷新下拉框（5s 节流）；选择失效自动回退内置，文件新增后自动生效。 */
     private fun rescanSources(force: Boolean = false) {
         val now = System.currentTimeMillis()
         if (!force && now - lastScanTime < 5000L) return
@@ -292,7 +309,7 @@ object ModelChanger : Module("ModelChanger", Category.RENDER) {
     }
 
     override fun onEnable() {
-        // 启用时立即扫描一次 Image 目录（不依赖 billboard 渲染帧的 5s 节流）
+        // 启用时立即扫描一次 gif 目录（不依赖 billboard 渲染帧的 5s 节流）
         rescanSources(force = true)
     }
 

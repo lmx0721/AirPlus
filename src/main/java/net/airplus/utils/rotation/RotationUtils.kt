@@ -538,7 +538,19 @@ object RotationUtils : MinecraftInstance, Listenable {
         // 当前角速度 = 上上 tick 到上一 tick 的实际旋转变化
         val vel = angleDifferences(lastRotations[0], lastRotations[1])
         val moveSpeed = hypot(player.motionX, player.motionZ).toFloat()
-        val entityDist = nearestEntityDistance(player)
+        val nearest = nearestLivingEntity(player)
+        val entityDist = nearest?.let { player.getDistanceToEntity(it) } ?: 0f
+
+        // 目标 hitbox 角半径（度）：hitbox 半对角 / 距离 的 atan 估计「准星仍压在
+        // hitbox 上」的最大角度偏移，供 Template 重放路径校验（终点须落在命中圈内、
+        // 进圈后不得大幅退出）。钳到 [2, 15]°：太近/太远的实体按合理范围截断。
+        val hitboxRadiusDeg = nearest?.takeIf { entityDist > 0f }?.let { entity ->
+            val bb = entity.hitBox
+            val halfW = ((bb.maxX - bb.minX) / 2.0).toFloat()
+            val halfH = ((bb.maxY - bb.minY) / 2.0).toFloat()
+            Math.toDegrees(atan(hypot(halfW, halfH).toDouble() / entityDist)).toFloat()
+                .coerceIn(2f, 15f)
+        } ?: 0f
 
         // 瞄准点漂移（次序关键，按每 tick 内部顺序「发包 → lastRotations 前移 → 决策」）：
         // 决策 tick i 的 yawDiff ≡ 录制契约 needed(i-1)，prevRawAim ≡ needed(i-2)，
@@ -593,7 +605,7 @@ object RotationUtils : MinecraftInstance, Listenable {
             "Template" -> AimTemplateEngine.sample(
                 yawDiff, pitchDiff, wanderYaw, wanderPitch,
                 driftYaw, driftPitch,
-                vel.x, vel.y, moveSpeed, entityDist, getFixedAngleDelta(), scene,
+                vel.x, vel.y, moveSpeed, entityDist, getFixedAngleDelta(), scene, hitboxRadiusDeg,
             )
             "Neural" -> RotationNet.predict(
                 yawDiff, pitchDiff, wanderYaw, wanderPitch,
@@ -647,12 +659,11 @@ object RotationUtils : MinecraftInstance, Listenable {
 
     // 与 RotationRecorder / currentAimDiff 保持一致：只统计存活生物实体，避免掉落物/
     // 尸体污染 entityDist 特征，且与 needed 的目标集（currentAimDiff 过滤 isDead）一致
-    private fun nearestEntityDistance(player: Entity): Float =
+    private fun nearestLivingEntity(player: Entity): net.minecraft.entity.EntityLivingBase? =
         mc.theWorld?.loadedEntityList?.asSequence()
             ?.filterIsInstance<net.minecraft.entity.EntityLivingBase>()
             ?.filter { it !== player && !it.isDead }
-            ?.minOfOrNull { player.getDistanceToEntity(it) }
-            ?: 0f
+            ?.minByOrNull { player.getDistanceToEntity(it) }
 
     private fun applySlowDown(
         diff: Float, min: Float, timing: String, yaw: Boolean, applyRealism: Boolean, action: (Float) -> Unit

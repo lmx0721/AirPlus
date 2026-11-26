@@ -55,11 +55,6 @@ object AimTemplateEngine {
     private const val RESTEER_SCALE_MIN = 0.5f
     private const val RESTEER_SCALE_MAX = 2f
 
-    /** 近期已用模板（FIFO）：同一上下文连续抽到同一段会产生「复读机」动作，
-     * 检索打分时对近期段加惩罚（非硬排除 —— 类内候选不足时仍允许复用）。 */
-    private const val RECENT_KEEP = 3
-    private const val REPEAT_PENALTY = 0.9f
-
     /**
      * 俯仰形状匹配距离权重（v5.2）：带符号俯仰占比差 ∈ [0,2] 乘以该权重计入
      * 检索距离。量级参考 ln(ratio) 项的典型分布（0~1）—— 0.45 使「需要上修
@@ -83,6 +78,33 @@ object AimTemplateEngine {
      * 带外模板重放质量差（形状畸变/蠕行），宁可放弃匹配回退 Default 管线。 */
     private const val RATIO_MIN = 0.25f
     private const val RATIO_MAX = 4f
+
+    /**
+     * 近期使用记忆（v5.3）：FIFO 长度 3 → 8，罚项按新近度分级 —— 最近 3 次选取内
+     * 用过的段重罚（几乎不会再被抽中，除非类内候选极少），8 次内轻度惩罚。
+     * 复用被抽中时对重放序列做保端点扰动（[jitterDeltas] + 时长随机伸缩），
+     * 同一段轨迹连续出现时的辨识度显著降低。
+     */
+    private const val RECENT_KEEP = 8
+    private const val REPEAT_PENALTY_STRONG = 1.5f
+    private const val REPEAT_PENALTY_RECENT = 0.75f
+
+    /** 复用扰动（v5.3）：逐 tick 幅度抖动 ±8%。 */
+    private const val REUSE_JITTER_MAG = 0.08f
+
+    /** 复用扰动：低频随机游走幅度（占总角度比例，摊到每 tick）。 */
+    private const val REUSE_WALK_MAG = 0.03f
+
+    /**
+     * 重放路径 hitbox 校验（v5.3）：候选段构建出重放序列后，逐 tick 检查剩余角差
+     * rem = needed − cumulative。一旦路径进入命中圈（rem ≤ radius ×
+     * [HITBOX_ENTRY_FACTOR]），后续不允许再退出到 radius × [HITBOX_EXIT_FACTOR]
+     * 之外 —— 拦截「接近目标后又中途转向其他方向再拐回来」的脏轨迹（打架打一半
+     * 把准星甩到目标外的重放来源）；端点必须仍落在命中圈内。过冲回拉型真实轨迹
+     * （进圈后小幅反弹 ≤ exitLimit）不受影响。
+     */
+    private const val HITBOX_ENTRY_FACTOR = 1.5f
+    private const val HITBOX_EXIT_FACTOR = 2.2f
 
     @Volatile
     private var templates: List<Segment>? = null
@@ -119,7 +141,7 @@ object AimTemplateEngine {
 
     private var run: Run? = null
 
-    /** 近期已用模板的 FIFO 队列（相等性用 [Segment] data class equals）。 */
+    /** 近期已用模板的 FIFO 队列（相等性用 [Segment] data class equals），尾部 = 最近使用。 */
     private val recentTemplates = ArrayList<Segment>(RECENT_KEEP)
 
     // 亚 gcd 余数累加：Template 输出的小增量可能不足半个 gcd，直接四舍五入会产生
@@ -141,6 +163,8 @@ object AimTemplateEngine {
      * @param moveSpeed 玩家水平速度
      * @param entityDist 最近实体距离
      * @param gcd 当前灵敏度下的最小量化角（getFixedAngleDelta()）
+     * @param hitboxRadiusDeg 目标 hitbox 的角半径（度）：> 0 时候选段的重放路径要做
+     * hitbox 校验（见 [validateReplayPath]）；0 = 跳过校验（无目标上下文）
      */
     fun sample(
         rawYaw: Float, rawPitch: Float,
@@ -150,6 +174,7 @@ object AimTemplateEngine {
         moveSpeed: Float, entityDist: Float,
         gcd: Float,
         scene: Int = 0,
+        hitboxRadiusDeg: Float = 0f,
     ): Pair<Float, Float>? {
         loadIfChanged()
         val libs = templates
@@ -182,7 +207,7 @@ object AimTemplateEngine {
             // deltas[0]（人手甩动的爆发首 tick），表现为每 tick 全新起甩的剧烈抽动。
             selectAndStart(
                 libs, rawYaw, rawPitch, neededDiff, driftYaw, driftPitch,
-                hypot(velYaw, velPitch), moveSpeed, entityDist, gcd, scene,
+                hypot(velYaw, velPitch), moveSpeed, entityDist, gcd, scene, hitboxRadiusDeg,
             )
                 ?.also { run = it }
                 ?: return null
@@ -296,25 +321,32 @@ object AimTemplateEngine {
      * 直接映射类别），否则返回 null 由调用方回退 Default。模板侧同样只按 scene
      * 匹配 —— scene==0 的段落（无目标上下文）不会被任何类别选中。
      * 开发版本无旧格式兼容，不做启发式回退。
+     *
+     * v5.3 选取流程重排：Top-K 候选逐条构建重放序列（方向对齐 + 幅值缩放），先过
+     * [validateReplayPath] 的 hitbox 路径校验（终点落在命中圈内 + 进圈后不得大幅
+     * 退出），校验通过的候选才参与加权随机 —— 「打架打一半把准星甩到目标外」的
+     * 脏轨迹在选取阶段就被拦下。近期用过的段检索距离按新近度分级惩罚，真被复用时
+     * 构建重放序列附加 [jitterDeltas] 保端点扰动。
      */
     private fun selectAndStart(
         libs: List<Segment>, neededYaw: Float, neededPitch: Float, neededDiff: Float,
         driftYaw: Float, driftPitch: Float,
         speed: Float, moveSpeed: Float, entityDist: Float, gcd: Float, scene: Int,
+        hitboxRadiusDeg: Float,
     ): Run? {
         val contextClass = AimSegmentClass.fromScene(scene) ?: return null
 
         // 需要的俯仰分量占比（带符号 ∈ [-1,1]）：检索形状特征与段方向对齐共用
         val dnPitchFrac = neededPitch / neededDiff
 
-        val candidates = libs.asSequence()
+        val ranked = libs.asSequence()
             .filter { it.totalDiff > 0f && it.duration >= 3 && it.gcd > 0f }
             .filter { AimSegmentClass.fromScene(it.scene) == contextClass }
             .map { template -> template to neededDiff / template.totalDiff }
             .filter { (_, ratio) -> ratio in RATIO_MIN..RATIO_MAX }
             .map { (template, ratio) ->
-                // v5.1 复读惩罚：近期（最近 RECENT_KEEP 段）用过的模板在检索距离上加
-                // 罚项 —— 受 1/(d+0.1) 权重平方级压低。是软惩罚而非硬排除：类内候选
+                // v5.3 复读惩罚分级：最近 RECENT_KEEP 段内用过的模板按新近度加罚项
+                // —— 最近 3 次内重罚、其余轻度惩罚。仍是软惩罚而非硬排除：类内候选
                 // 总量很少（尤其 FINE/TRACK 段）时不至于搜空导致回退 Default。
                 // v5.2 俯仰形状匹配：模板段方向的带符号俯仰占比与当前需要的差计入
                 // 距离（路径方向会被整体旋转对齐，但段内 pitch/yaw 的**形状分配**
@@ -325,41 +357,76 @@ object AimTemplateEngine {
                     0.3f * abs(ln((moveSpeed + EPS) / (template.moveSpeed + EPS))) +
                     0.3f * abs(ln((entityDist + 1f) / (template.entityDist + 1f))) +
                     PITCH_SHAPE_WEIGHT * abs(dtPitchFrac - dnPitchFrac)
-                template to (base + if (template in recentTemplates) REPEAT_PENALTY else 0f)
+                val idx = recentTemplates.indexOf(template)
+                val penalty = when {
+                    idx < 0 -> 0f
+                    recentTemplates.size - 1 - idx < 3 -> REPEAT_PENALTY_STRONG
+                    else -> REPEAT_PENALTY_RECENT
+                }
+                template to (base + penalty)
             }
             .sortedBy { it.second }
             .take(K)
             .toList()
 
-        if (candidates.isEmpty()) return null
+        if (ranked.isEmpty()) return null
+
+        // v5.3 逐条构建重放序列并校验，通过的候选（重放 Run + 检索距离）参与加权随机
+        data class Valid(val run: Run, val template: Segment, val distance: Float)
+
+        val valid = ArrayList<Valid>(ranked.size)
+        for ((template, d) in ranked) {
+            val run = buildRun(
+                template, neededYaw, neededPitch, neededDiff,
+                jitter = template in recentTemplates,
+            ) ?: continue
+            if (!validateReplayPath(run.deltas, neededYaw, neededPitch, hitboxRadiusDeg)) continue
+            valid.add(Valid(run, template, d))
+        }
+        if (valid.isEmpty()) return null
 
         // 权重 1/(d+0.1) 的加权随机（浮点统一 Double 计算，避免累加精度不一致）
-        val totalWeight = candidates.sumOf { (1.0 / (it.second + 0.1f).toDouble()) }
+        val totalWeight = valid.sumOf { (1.0 / (it.distance + 0.1f).toDouble()) }
         var roll = nextFloat(0f, totalWeight.toFloat())
-        var chosen = candidates.last().first
-        for ((template, d) in candidates) {
-            roll -= (1.0 / (d + 0.1f).toDouble()).toFloat()
+        var chosen = valid.last()
+        for (candidate in valid) {
+            roll -= (1.0 / (candidate.distance + 0.1f).toDouble()).toFloat()
             if (roll <= 0f) {
-                chosen = template
+                chosen = candidate
                 break
             }
         }
 
-        // v5.1 记录最近使用：抽出后才入队（同一模板连用两次仍有可能 —— 类内只有它时）
-        recentTemplates.remove(chosen)
-        recentTemplates.add(chosen)
+        // 记录最近使用：抽出后才入队（同一模板连用两次仍有可能 —— 类内只有它时）
+        recentTemplates.remove(chosen.template)
+        recentTemplates.add(chosen.template)
         while (recentTemplates.size > RECENT_KEEP) recentTemplates.removeAt(0)
 
-        // 幅值按 ratio 整体缩放（重放总角度精确等于 neededDiff），时长按 Fitts 定律
-        // 1 + K·ln(ratio) 伸缩后对累计曲线重采样，保留模板原速度剖面形状：
-        // 大角度拉长时长而不是压扁速度；小角度（幅值比 << 1）必须允许等比压缩
-        // 时长（下限 0.2），否则每 tick 只剩几个 gcd 的蠕动增量，对战响应极差。
+        return chosen.run
+    }
+
+    /**
+     * 把候选模板构建成可重放的 [Run]：幅值按 ratio 整体缩放（重放总角度精确等于
+     * neededDiff），时长按 Fitts 定律 1 + K·ln(ratio) 伸缩后对累计曲线重采样，
+     * 保留模板原速度剖面形状：大角度拉长时长而不是压扁速度；小角度（幅值比 << 1）
+     * 必须允许等比压缩时长（下限 0.2），否则每 tick 只剩几个 gcd 的蠕动增量，
+     * 对战响应极差。方向对齐：把模板整段从「录制时刻的段方向 dt」旋转到「当前剩余
+     * 差方向 dn」（2D 带符号旋转，正交变换保形：速度剖面/曲率/过冲回拉不变）。
+     *
+     * [jitter] = 该模板近期用过（复用）：附加 [jitterDeltas] 幅值/形状扰动 + 时长
+     * ±10% 随机伸缩，同一段轨迹连续出现时中段形态不再逐 tick 一致。
+     */
+    private fun buildRun(
+        chosen: Segment, neededYaw: Float, neededPitch: Float, neededDiff: Float, jitter: Boolean,
+    ): Run? {
         val ratio = neededDiff / chosen.totalDiff
         val n = chosen.yawDeltas.size
-        val durationScale = (1f + FITTS_K * ln(ratio.toDouble())).toFloat()
+        var durationScale = (1f + FITTS_K * ln(ratio.toDouble())).toFloat()
             .coerceIn(MIN_DURATION_SCALE, MAX_DURATION_SCALE)
+        if (jitter) durationScale *= nextFloat(0.9f, 1.1f)
         val outLen = (n * durationScale).roundToInt().coerceIn(2, MAX_RUN_TICKS)
         val resampled = resample(chosen.yawDeltas, chosen.pitchDeltas, outLen)
+        val shape = if (jitter) jitterDeltas(resampled) else resampled
 
         // 方向对齐（与 Neural v3 同一整数坐标思想的重放版）：把模板整段从「录制时刻
         // 的段方向 dt」旋转到「当前剩余差方向 dn」，夹角 θ = atan2(叉积, 点积)，
@@ -380,13 +447,80 @@ object AimTemplateEngine {
         val cosA = Math.cos(theta).toFloat()
         val sinA = Math.sin(theta).toFloat()
 
-        val deltas = Array(resampled.size) { i ->
-            val sy = resampled[i].first * ratio
-            val sp = resampled[i].second * ratio
+        val deltas = Array(shape.size) { i ->
+            val sy = shape[i].first * ratio
+            val sp = shape[i].second * ratio
             Pair(sy * cosA - sp * sinA, sy * sinA + sp * cosA)
         }
         // 对齐基准方向锁定进 Run：方向重启判断以此为锚（见 Run 注释）
         return Run(deltas, dnYaw, dnPitch)
+    }
+
+    /**
+     * 复用扰动（保端点）：对重放前（缩放前）的 signed 增量序列做
+     * ① 逐 tick 幅度乘 (1 ± [REUSE_JITTER_MAG])；
+     * ② 叠加低频随机游走（幅度 = [REUSE_WALK_MAG] × 段总角 / n，逐 tick 加随机
+     *    增量后 0.7 低通衰减 —— 不引入高频毛刺，只改变中段曲率）；
+     * ③ 按轴归一化回原总和 —— 重放端点仍精确落在瞄准点上，只有中段形状变化。
+     * 轴总和接近 0（纯 yaw 甩头的 pitch 分量）时跳过该轴归一化，残差亚度级可忽略。
+     */
+    private fun jitterDeltas(deltas: Array<Pair<Float, Float>>): Array<Pair<Float, Float>> {
+        val origYawSum = deltas.sumOf { it.first.toDouble() }.toFloat()
+        val origPitchSum = deltas.sumOf { it.second.toDouble() }.toFloat()
+        val total = hypot(origYawSum, origPitchSum)
+        val walkAmp = REUSE_WALK_MAG * total / deltas.size.coerceAtLeast(1)
+        var walkYaw = 0f
+        var walkPitch = 0f
+
+        val out = Array(deltas.size) {
+            val (dy, dp) = deltas[it]
+            walkYaw += nextFloat(-walkAmp, walkAmp); walkYaw *= 0.7f
+            walkPitch += nextFloat(-walkAmp, walkAmp); walkPitch *= 0.7f
+            Pair(
+                dy * (1f + nextFloat(-REUSE_JITTER_MAG, REUSE_JITTER_MAG)) + walkYaw,
+                dp * (1f + nextFloat(-REUSE_JITTER_MAG, REUSE_JITTER_MAG)) + walkPitch,
+            )
+        }
+
+        val yawSum = out.sumOf { it.first.toDouble() }.toFloat()
+        val pitchSum = out.sumOf { it.second.toDouble() }.toFloat()
+        if (abs(origYawSum) > 1e-3f && abs(yawSum) > 1e-3f) {
+            val k = origYawSum / yawSum
+            for (i in out.indices) out[i] = Pair(out[i].first * k, out[i].second)
+        }
+        if (abs(origPitchSum) > 1e-3f && abs(pitchSum) > 1e-3f) {
+            val k = origPitchSum / pitchSum
+            for (i in out.indices) out[i] = Pair(out[i].first, out[i].second * k)
+        }
+        return out
+    }
+
+    /**
+     * 重放路径 hitbox 校验（见 [HITBOX_ENTRY_FACTOR] 注释）：逐 tick 累加重放增量，
+     * 剩余角差 rem = needed − cumulative；进圈后不允许再退出到 exitLimit 之外，
+     * 端点必须仍落在命中圈内。[hitboxRadiusDeg] ≤ 0（无目标上下文）直接通过。
+     */
+    private fun validateReplayPath(
+        deltas: Array<Pair<Float, Float>>, neededYaw: Float, neededPitch: Float, hitboxRadiusDeg: Float,
+    ): Boolean {
+        if (hitboxRadiusDeg <= 0f) return true
+
+        val entry = hitboxRadiusDeg * HITBOX_ENTRY_FACTOR
+        val exitLimit = hitboxRadiusDeg * HITBOX_EXIT_FACTOR
+        var cy = 0f
+        var cp = 0f
+        var entered = false
+        for ((dy, dp) in deltas) {
+            cy += dy
+            cp += dp
+            val rem = hypot(neededYaw - cy, neededPitch - cp)
+            if (!entered) {
+                if (rem <= entry) entered = true
+            } else if (rem > exitLimit) {
+                return false
+            }
+        }
+        return hypot(neededYaw - cy, neededPitch - cp) <= hitboxRadiusDeg
     }
 
     /**
