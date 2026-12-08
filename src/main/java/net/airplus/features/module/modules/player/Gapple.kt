@@ -6,10 +6,12 @@
  */
 package net.airplus.features.module.modules.player
 
+import kotlinx.coroutines.delay
 import net.airplus.event.*
 import net.airplus.features.module.Category
 import net.airplus.features.module.Module
 import net.airplus.features.module.modules.combat.ArmorBreak
+import net.airplus.features.module.modules.combat.ArmorBreaker2
 import net.airplus.features.module.modules.combat.KillAura
 import net.airplus.features.module.modules.player.gapple.GrimServerModel
 import net.airplus.features.module.modules.player.gapple.GrimState
@@ -18,6 +20,12 @@ import net.airplus.ui.font.Fonts
 import net.airplus.utils.GlowUtils
 import net.airplus.utils.client.PacketUtils.sendPacket
 import net.airplus.utils.client.chat
+import net.airplus.utils.inventory.InventoryManager
+import net.airplus.utils.inventory.InventoryUtils.isFirstInventoryClick
+import net.airplus.utils.inventory.InventoryUtils.serverOpenInventory
+import net.airplus.utils.inventory.isEnchantedGapple
+import net.airplus.utils.timing.TickedActions.awaitTicked
+import net.airplus.utils.timing.TickedActions.nextTick
 import net.airplus.utils.render.RenderUtils.drawRoundedGradientRectCorner
 import net.airplus.utils.render.RenderUtils.drawRoundedRect
 import net.airplus.utils.rotation.RotationUtils
@@ -25,6 +33,7 @@ import net.airplus.utils.timing.MSTimer
 import net.airplus.viaversion.vialoadingbase.ViaLoadingBase
 import com.viaversion.viaversion.api.protocol.version.ProtocolVersion
 import net.minecraft.client.gui.ScaledResolution
+import net.minecraft.client.gui.inventory.GuiInventory
 import net.minecraft.entity.Entity
 import net.minecraft.entity.EntityLivingBase
 import net.minecraft.item.ItemAppleGold
@@ -65,6 +74,10 @@ object Gapple : Module("Gapple", Category.PLAYER) {
     private val c by int("C03PacketPlayer", 32, 32..40)
     private val progressBar2 by boolean("ProgressBar", true)
     private val chatMessage by boolean("ChatMessage", true)
+
+    // 背包里有附魔金苹果时，自动与快捷栏的金苹果槽整组换位，优先吃到附魔金苹果
+    // 换位走 InventoryManager 主循环，与背包清理模块的点击顺序错开
+    private val preferNotch by boolean("Prefer Enchanted Gapple", true)
 
     private var x = 0.0
     private var y = 0.0
@@ -152,6 +165,7 @@ object Gapple : Module("Gapple", Category.PLAYER) {
         // Legacy（stopStuck 会恢复定身前的动量，不能只清标志位）
         ticks = 0
         pauseTicks = 0
+        restockWaitTicks = 0
         cancelMove = false
         stopStuck()
 
@@ -281,10 +295,17 @@ object Gapple : Module("Gapple", Category.PLAYER) {
 
         val slot = getGApple()
         if (slot < 0) {
-            if (chatMessage) chat("§c没有苹果了！")
-            state = false
+            // 快捷栏没有金苹果：不立即关闭，交给 restockFromBackpack 从背包补货
+            //（走 InventoryCleaner 指定的 Gapple 排序位）；onLegacyTick 的补货窗口
+            // 结束后仍补不上再报错关闭
+            if (chatMessage && InventoryCleaner.gappleHotbarSlot() >= 0) {
+                chat("§e快捷栏没有金苹果，尝试从背包补货...")
+            }
             return
         }
+
+        // Prefer Enchanted Gapple：启用时立即换位，保证第一个吃苹果周期就用上附魔金苹果
+        if (preferNotch) syncSwapNotch()
 
         isEating = true
         if (chatMessage) chat("§a开始吃金苹果")
@@ -334,10 +355,16 @@ object Gapple : Module("Gapple", Category.PLAYER) {
         val slot = getGApple()
 
         if (slot < 0) {
+            // 快捷栏吃空：给 InventoryManager 主循环一个补货窗口（仅当清理模块
+            // 指定了 Gapple 排序位），补不上再关闭
+            if (InventoryCleaner.gappleHotbarSlot() >= 0 && ++restockWaitTicks < RESTOCK_GRACE_TICKS) {
+                return
+            }
             if (chatMessage) chat("§c没有苹果了！")
             state = false
             return
         }
+        restockWaitTicks = 0
 
         if (pauseTicks == 0) {
             stuck()
@@ -982,17 +1009,171 @@ object Gapple : Module("Gapple", Category.PLAYER) {
         return distance
     }
 
+    // ==================== Prefer Enchanted Gapple（优先附魔金苹果） ====================
+
+    // 换位沿用 InventoryManager 的共享背包设置（不在 Gapple 面板重复展示）
+    private val simulateInventory get() = InventoryManager.simulateInventoryValue.get()
+    private val invOpen get() = InventoryManager.invOpenValue.get()
+    private val swapStartDelay get() = InventoryManager.startDelayValue.get().toLong()
+
+    /** 找到待换位的（背包附魔金苹果槽 9..35, 快捷栏普通金苹果槽 0..8）；无需换位时返回 null。 */
+    private fun findNotchSwap(): Pair<Int, Int>? {
+        val player = mc.thePlayer ?: return null
+
+        val hotbarSlot = getGApple()
+        if (hotbarSlot < 0) return null
+        if (player.inventory.getStackInSlot(hotbarSlot)?.isEnchantedGapple == true) return null
+
+        for (i in 9..35) {
+            if (player.inventory.getStackInSlot(i)?.isEnchantedGapple == true) return i to hotbarSlot
+        }
+
+        return null
+    }
+
+    /**
+     * Prefer Enchanted Gapple 换位：背包里的附魔金苹果与快捷栏普通金苹果整组互换。
+     * 由 InventoryManager 主循环顺序调用，与 InventoryCleaner / AutoArmor 的点击天然错开；
+     * mode=2 的换位点击不经过光标，即便与其余点击同 tick 也不会互相污染光标堆。
+     */
+    suspend fun preferNotchSwap() {
+        if (!preferNotch || !state) return
+
+        // 吃苹果流程进行中不换：EdMoonlight 会缓存全部出站包（C0E 会被扣进队列，回放时序错乱）；
+        // Legacy 在 pauseTicks 窗口（一个吃苹果周期刚结束的空档）允许换
+        if (isEating && !(mode == "Legacy" && pauseTicks > 0)) return
+
+        // 破甲换武器点击期间不抢槽位（与 InventoryCleaner 的暂停条件一致）
+        if (ArmorBreak.isWorking || ArmorBreaker2.isWorking) return
+
+        val player = mc.thePlayer ?: return
+        if (!player.isEntityAlive || player.openContainer.windowId != 0) return
+
+        val (notchSlot, hotbarSlot) = findNotchSwap() ?: return
+
+        if (simulateInventory || invOpen) serverOpenInventory = true
+
+        if (isFirstInventoryClick) {
+            isFirstInventoryClick = false
+            delay(swapStartDelay)
+        }
+
+        nextTick {
+            // 调度与执行之间可能已开始吃苹果（C0E 会被 Gapple 拦截缓存）或槽位内容已变化，执行前再校验
+            val notchStack = player.inventory.getStackInSlot(notchSlot)
+            val hotbarStack = player.inventory.getStackInSlot(hotbarSlot)
+            if (!isEating && player.isEntityAlive && player.openContainer.windowId == 0
+                && notchStack?.isEnchantedGapple == true
+                && hotbarStack?.item is ItemAppleGold && hotbarStack?.isEnchantedGapple == false
+            ) {
+                mc.playerController?.windowClick(0, notchSlot, hotbarSlot, 2, player)
+                if (edMoonlight && debug) chat("Swapped enchanted gapple into hotbar slot ${hotbarSlot + 1}")
+            }
+        }
+        awaitTicked()
+
+        // 换完即关模拟背包，避免长时间保持开启；真实背包界面打开（invOpen）时不动
+        if (!invOpen && mc.currentScreen !is GuiInventory) serverOpenInventory = false
+    }
+
+    /**
+     * 同步版换位（Legacy onEnable 用：第一个吃苹果周期就要用上附魔金苹果）。
+     * 直接 C16 开模拟背包 + 一次 mode=2 点击 + C0D 关包。
+     */
+    private fun syncSwapNotch() {
+        if (ArmorBreak.isWorking || ArmorBreaker2.isWorking) return
+
+        val player = mc.thePlayer ?: return
+        if (!player.isEntityAlive || player.openContainer.windowId != 0) return
+
+        val (notchSlot, hotbarSlot) = findNotchSwap() ?: return
+
+        if (simulateInventory || invOpen) serverOpenInventory = true
+        mc.playerController?.windowClick(0, notchSlot, hotbarSlot, 2, player)
+        if (!invOpen && mc.currentScreen !is GuiInventory) serverOpenInventory = false
+    }
+
+    // ==================== 快捷栏缺货补货（读 InventoryCleaner 的 Gapple 排序位） ====================
+
+    /** Legacy 快捷栏吃空后给 InventoryManager 主循环留的补货等待窗口（tick） */
+    private const val RESTOCK_GRACE_TICKS = 20
+    private var restockWaitTicks = 0
+
+    /**
+     * 快捷栏没有金苹果时，把背包（槽 9..35）里的金苹果补到 InventoryCleaner 排序设置里
+     * 指定为 Gapple 的快捷栏槽位；清理模块没有指定 Gapple 栏位则不做任何修改。
+     * 由 InventoryManager 主循环顺序调用（与 preferNotchSwap 同一套共享背包设置）；
+     * mode=2 的换位点击不经过光标，即便与其余点击同 tick 也不会互相污染光标堆。
+     */
+    suspend fun restockFromBackpack() {
+        if (!state) return
+        // 快捷栏还有金苹果就不动
+        if (getGApple() != -1) return
+        val targetSlot = InventoryCleaner.gappleHotbarSlot()
+        if (targetSlot < 0) return
+
+        // 吃苹果流程进行中不补：EdMoonlight 会缓存全部出站包（C0E 会被扣进队列，回放时序错乱）
+        if (isEating && !(mode == "Legacy" && pauseTicks > 0)) return
+
+        // 破甲换武器点击期间不抢槽位（与 InventoryCleaner 的暂停条件一致）
+        if (ArmorBreak.isWorking || ArmorBreaker2.isWorking) return
+
+        val player = mc.thePlayer ?: return
+        if (!player.isEntityAlive || player.openContainer.windowId != 0) return
+
+        val sourceSlot = findBackpackGapple() ?: return
+
+        if (simulateInventory || invOpen) serverOpenInventory = true
+
+        if (isFirstInventoryClick) {
+            isFirstInventoryClick = false
+            delay(swapStartDelay)
+        }
+
+        nextTick {
+            // 调度与执行之间状态可能已变化，执行前再校验
+            val player2 = mc.thePlayer
+            if (player2 != null && player2.isEntityAlive && player2.openContainer.windowId == 0
+                && getGApple() == -1
+                && player2.inventory.getStackInSlot(sourceSlot)?.item is ItemAppleGold
+            ) {
+                mc.playerController?.windowClick(0, sourceSlot, targetSlot, 2, player2)
+                if (edMoonlight && debug) chat("Restocked gapple into hotbar slot ${targetSlot + 1}")
+            }
+        }
+        awaitTicked()
+
+        // 补完即关模拟背包，避免长时间保持开启；真实背包界面打开（invOpen）时不动
+        if (!invOpen && mc.currentScreen !is GuiInventory) serverOpenInventory = false
+    }
+
+    /** 背包槽（9..35）里找金苹果；Prefer Enchanted Gapple 开启时优先附魔金苹果。 */
+    private fun findBackpackGapple(): Int? {
+        val player = mc.thePlayer ?: return null
+        var normal: Int? = null
+        for (i in 9..35) {
+            val stack = player.inventory.getStackInSlot(i) ?: continue
+            if (stack.item !is ItemAppleGold) continue
+            if (preferNotch && stack.itemDamage == 1) return i
+            if (normal == null) normal = i
+        }
+        return normal
+    }
+
     // ==================== 公共工具 ====================
 
     private fun getGApple(): Int {
         val player = mc.thePlayer ?: return -1
+        var normal = -1
         for (i in 0..8) {
             val stack = player.inventory.getStackInSlot(i)
             if (stack != null && stack.item is ItemAppleGold) {
-                return i
+                // Prefer Enchanted Gapple：快捷栏上直接优先附魔金苹果
+                if (preferNotch && stack.itemDamage == 1) return i
+                if (normal == -1) normal = i
             }
         }
-        return -1
+        return normal
     }
 
     private fun hasGappleInInventory(): Boolean {

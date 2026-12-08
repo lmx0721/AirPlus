@@ -150,6 +150,11 @@ val ItemStack.attackDamage
 
 fun ItemStack.isSplashPotion() = item is ItemPotion && ItemPotion.isSplash(metadata)
 
+// 附魔金苹果（notch apple，damage=1）：比普通金苹果稀有得多，
+// InventoryCleaner 的食物价值比较与 Gapple 的优先换位共用
+val ItemStack.isEnchantedGapple
+    get() = item is ItemAppleGold && itemDamage == 1
+
 operator fun Container.get(range: IntRange): List<Slot> = range.map(::getSlot)
 
 fun EntityPlayer.inventorySlot(slot: Int) = inventoryContainer.getSlot(slot)!!

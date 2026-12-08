@@ -48,7 +48,8 @@ import javax.imageio.ImageIO
  */
 object GuiImage : Module("GuiImage", Category.CLIENT), MinecraftInstance {
 
-    private val imageFolder: File by lazy {
+    // internal：供 ModelChanger 等模块共用 images 目录
+    internal val imageFolder: File by lazy {
         File(FileManager.dir, "images").apply { mkdirs() }
     }
 

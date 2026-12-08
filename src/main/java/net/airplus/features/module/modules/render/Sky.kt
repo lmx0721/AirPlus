@@ -18,8 +18,9 @@ import net.airplus.utils.render.shader.MenuShaderBackground
  * - Color：自定义纯色天空（GL 直绘）
  * - Shader：主菜单 Shader 预设（MenuShaderBackground 的 89 个 GLSL 120 碎片着色器）
  *
- * 走 Forge WorldProvider.setSkyRenderer 钩子，无 mixin；地形自然覆盖地平线以下，
- * 可选地平线雾化带消除天空与地形雾色的硬接缝。OptiFine shader 包开启时自动让位 vanilla。
+ * 走 Forge WorldProvider.setSkyRenderer 钩子，无 mixin；地形自然覆盖地平线以下有
+ * 地形的区域，虚空区域直接露出天空预设；可选地平线雾化带消除天空与地形雾色的硬接缝。
+ * OptiFine shader 包开启时自动让位 vanilla。
  */
 object Sky : Module("Sky", Category.RENDER) {
 

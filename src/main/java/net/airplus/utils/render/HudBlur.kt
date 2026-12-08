@@ -13,6 +13,7 @@ import net.airplus.utils.render.RenderUtils.RoundedCorners
 import net.airplus.utils.render.shader.HudGlowShader
 import net.airplus.utils.render.shader.KawaseBlur
 import net.airplus.utils.render.shader.ShaderSupport
+import net.airplus.utils.render.RainGlassShader
 import net.minecraft.client.renderer.GlStateManager
 import net.minecraft.client.gui.ScaledResolution
 import org.lwjgl.BufferUtils
@@ -483,6 +484,22 @@ object HudBlur : MinecraftInstance, Listenable {
      * 确保当前帧的离屏全屏模糊纹理已生成。
      */
     private fun ensureFullScreenBlur(mode: String, strength: Float): Boolean {
+        // Rain 模式：不参与 strengthScale 派生（雨滴合成不接受强度缩放），
+        // 始终复用本帧基准雨滴纹理，避免在 HUD 中途从已污染 framebuffer 重拍清晰源。
+        if (mode == "Rain") {
+            if (isSnapshotValid(mode, Client.blurStrength, useBase = true)) {
+                resultTexture = baseTexture
+                resultWidth = baseWidth
+                resultHeight = baseHeight
+                cachedMode = mode
+                cachedStrength = Client.blurStrength
+                cachedKawaseGeneration = baseKawaseGeneration
+                blurredSession = session
+                return true
+            }
+            return captureFullScreen(mode, Client.blurStrength, source = null, isBase = true)
+        }
+
         val isBase = strength == Client.blurStrength
 
         if (isBase) {
@@ -541,6 +558,9 @@ object HudBlur : MinecraftInstance, Listenable {
                 val scale = if (Client.blurStrength > 0.01F) strength / Client.blurStrength else 1F
                 RiseBlurShader.blurFullScreen(Client.blurRadius * scale, Client.blurCompression, source)
             }
+
+            // Rain = NeoRaven RainGlass：模糊背景 + 清晰场景快照 → 雨滴/雾化合成纹理
+            "Rain" -> RainGlassShader.texture(glassStrength(strength))
 
             else -> return unavailable(mode)
         }

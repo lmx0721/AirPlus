@@ -66,6 +66,8 @@
     "render.MixinLayerArmorBase",
     "render.MixinLayerHeldItem",
     "render.MixinModelBiped",
+    "render.MixinModelBoxWeapon",
+    "render.MixinModelPlayerWeapon",
     "render.MixinRender",
     "render.MixinRenderEntityItem",
     "render.MixinRenderItem",

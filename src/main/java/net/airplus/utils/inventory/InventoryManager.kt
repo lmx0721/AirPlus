@@ -11,6 +11,7 @@ import net.airplus.config.Configurable
 import net.airplus.event.Listenable
 import net.airplus.event.async.loopSequence
 import net.airplus.features.module.modules.player.AutoArmor
+import net.airplus.features.module.modules.player.Gapple
 import net.airplus.features.module.modules.player.InventoryCleaner
 import net.airplus.features.module.modules.world.ChestStealer
 import net.airplus.utils.client.MinecraftInstance
@@ -98,6 +99,14 @@ object InventoryManager : Configurable("InventoryManager"), MinecraftInstance, L
         }
 
         canCloseInventory = false
+
+        // Gapple 快捷栏缺货补货：把背包里的金苹果补到 InventoryCleaner 指定的 Gapple 排序位
+        //（顺序化在 InventoryCleaner / AutoArmor 点击之前，避免抢槽）
+        Gapple.restockFromBackpack()
+
+        // Gapple 优先附魔金苹果：把背包里的附魔金苹果与快捷栏金苹果槽换位
+        // （顺序化在 InventoryCleaner / AutoArmor 点击之前，避免抢槽）
+        Gapple.preferNotchSwap()
 
         AutoArmor.equipFromInventory()
 

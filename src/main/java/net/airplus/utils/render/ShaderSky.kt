@@ -26,13 +26,14 @@ import kotlin.math.tan
  * 世界天空的 Shader 覆盖（"主菜单 shader 背景"搬到游戏内）：
  * 通过 Forge 的 WorldProvider.setSkyRenderer 挂载 [IRenderHandler]（renderSky 最先检查，
  * vanilla 与 OptiFine 合入版都遵守），在天空绘制阶段把 89 个菜单预设之一全屏直绘进
- * 主 framebuffer。地形在天空之后绘制，自然覆盖地平线以下区域，无需任何深度遮罩。
+ * 主 framebuffer。地形在天空之后绘制，覆盖地平线以下有地形的区域；虚空等无地形
+ * 区域直接露出天空预设，上下半球均为完整天空。
  *
  * 两个绘制 pass：
  * 1. 菜单预设着色器全屏直绘（复用 [MenuShaderBackground] 的 GLSL 120 编译管线 + uniforms，
  *    gl_Position = gl_Vertex 直接落在裁剪空间，无需动投影/模型视图矩阵）
- * 2. 地平线雾化带（skyfog.frag）：按像素世界仰角把天空淡入地形雾色，消除硬接缝；
- *    仰角由相机 pitch + FOV 推出，fovy 复刻 setupCameraTransform 公式
+ * 2. 地平线雾化带（skyfog.frag）：只在贴着地平线的窄带内按像素世界仰角把天空
+ *    淡入地形雾色，消除天空与远处地形雾色的硬接缝；仰角由相机 pitch + FOV 推出
  *
  * 渲染期处于世界雾开启、depthMask(false) 的中间态——所有状态走 GlStateManager
  * 对称调用（禁用前先读真实值），不走 pushAttrib，避免缓存与真实 GL 脱钩。
@@ -193,17 +194,17 @@ object ShaderSky : MinecraftInstance {
         drawFullscreenQuad()
     }
 
-    /** 地平线雾化带：按像素仰角把天空淡入雾色（blend SRC_ALPHA / ONE_MINUS_SRC_ALPHA） */
+    /** 地平线雾化带：仅在地平线附近的窄带内按像素仰角淡入雾色（blend SRC_ALPHA / ONE_MINUS_SRC_ALPHA） */
     private fun drawHorizonFade(world: World, partialTicks: Float, frameWidth: Int, frameHeight: Int) {
         val program = ensureFogProgram()
         if (program <= 0) return
 
         val entity: Entity = mc.renderViewEntity ?: return
         // FOV：用 fovSetting 近似（映射表中 getFOVModifier 为 private）；疾跑 FOV 变化
-        // 引起的雾化带角度误差可忽略。复刻 setupCameraTransform：fovy = FOV * h / w
+        // 引起的雾化带角度误差可忽略。vanilla setupCameraTransform 把 fovSetting
+        // 直接作为 gluPerspective 的垂直 fov（fovy），不乘宽高比。
         val fov = mc.gameSettings.fovSetting
-        val fovy = fov * frameHeight / frameWidth
-        val tanHalf = tan(Math.toRadians(fovy / 2.0)).toFloat()
+        val tanHalf = tan(Math.toRadians(fov / 2.0)).toFloat()
         val pitch = MathHelper.wrapAngleTo180_float(
             entity.prevRotationPitch + (entity.rotationPitch - entity.prevRotationPitch) * partialTicks
         )

@@ -65,6 +65,7 @@ import net.minecraft.item.ItemBow
 import net.minecraft.item.ItemStack
 import net.minecraft.item.ItemSword
 import net.minecraft.potion.Potion
+import net.minecraft.scoreboard.ScorePlayerTeam
 import net.minecraft.util.AxisAlignedBB
 import net.minecraft.util.EnumChatFormatting
 import net.minecraft.util.ResourceLocation
@@ -94,7 +95,7 @@ import kotlin.math.roundToInt
 object NameTags : Module("NameTags", Category.RENDER) {
 
     // ================= 样式选择（置于最上方） =================
-    private val mode by choices("Mode", arrayOf("Legacy", "Xinxin", "Opai", "Moon", "Apple"), "Legacy")
+    private val mode by choices("Mode", arrayOf("Legacy", "Xinxin", "Opai", "Moon", "Apple", "Raven"), "Legacy")
 
     /** 供 MixinRendererLivingEntity 使用：模块开启时取消原版玩家名牌（所有样式均自绘），关闭时恢复原版行为。 */
     val cancelVanillaName: Boolean
@@ -195,6 +196,23 @@ object NameTags : Module("NameTags", Category.RENDER) {
     private val appleDetailRange by float("AppleDetailRange", 40F, 8F..256F) { mode == "Apple" && appleArmor }
     private val appleBackground by boolean("AppleBackground", true) { mode == "Apple" }
     private val appleBackgroundAlpha by float("AppleBackgroundAlpha", 215F, 60F..255F) { mode == "Apple" && appleBackground }
+
+    // ================= Raven 样式设置（NeoRaven Nametags 迁移） =================
+    private val ravenScale by float("RavenScale", 1F, 0.5F..2F) { mode == "Raven" }
+    private val ravenAutoScale by boolean("RavenAutoScale", true) { mode == "Raven" }
+    private val ravenBackground by boolean("RavenBackground", true) { mode == "Raven" }
+    private val ravenBackgroundOpacity by float("RavenBackgroundOpacity", 62F, 0F..100F, "%") { mode == "Raven" && ravenBackground }
+    private val ravenBackgroundColor by color("RavenBackgroundColor", Color(16, 18, 22)) { mode == "Raven" && ravenBackground }
+    private val ravenTextColor by color("RavenTextColor", Color.WHITE) { mode == "Raven" }
+    private val ravenOutline by boolean("RavenOutline", false) { mode == "Raven" && ravenBackground }
+    private val ravenShowRank by boolean("RavenShowRank", true) { mode == "Raven" }
+    private val ravenShowHealth by boolean("RavenShowHealth", true) { mode == "Raven" }
+    private val ravenShowPing by boolean("RavenShowPing", true) { mode == "Raven" }
+    private val ravenShowDistance by boolean("RavenShowDistance", false) { mode == "Raven" }
+    private val ravenShowItems by boolean("RavenShowItems", true) { mode == "Raven" }
+    private val ravenRenderSelf by boolean("RavenRenderSelf", false) { mode == "Raven" }
+    private val ravenShowInvis by boolean("RavenShowInvis", false) { mode == "Raven" }
+    private val ravenDistance by float("RavenDistance", 64F, 8F..256F, "m") { mode == "Raven" }
 
     // ==================================================================
     // Legacy：经典 3D 公告栏名牌
@@ -1737,5 +1755,219 @@ object NameTags : Module("NameTags", Category.RENDER) {
         is ItemSword, is ItemAxe -> EnchantmentHelper.getEnchantmentLevel(Enchantment.sharpness.effectId, stack)
         is ItemBow -> EnchantmentHelper.getEnchantmentLevel(Enchantment.power.effectId, stack)
         else -> 0
+    }
+
+    // ==================================================================
+    // Raven 样式：NeoRaven Nametags 迁移（Material 圆角面板 + 读数量 + 装备行）
+    //
+    // 与 Apple 相同采用「Render3D 投影 → Render2D 绘制」两段式：先把玩家 AABB
+    // 8 个角投影到屏幕，取顶边中心作为名牌锚点；Render2D 再按距离从远到近绘制，
+    // 保证近处名牌覆盖远处。面板读数为 rank / 名称 / 血量 / ping / 距离，
+    // 面板上方是装备行（头盔→靴子→手持）。几何常量按 13px 基准乘 ravenUnit。
+    // ==================================================================
+
+    private val ravenNameFont get() = Fonts.fontRegular35
+    private val ravenInfoFont get() = Fonts.fontRegular30
+    private val ravenUnit get() = ravenNameFont.FONT_HEIGHT / 13F
+
+    private class RavenPiece(val text: String, val width: Float, val color: Int, val name: Boolean)
+
+    private val ravenEntityPosMap = HashMap<EntityPlayer, FloatArray>()
+
+    private val ravenWorldReset = handler<WorldEvent> { ravenEntityPosMap.clear() }
+
+    private val ravenProject = handler<Render3DEvent> {
+        if (mode != "Raven") return@handler
+        ravenEntityPosMap.clear()
+        val world = mc.theWorld ?: return@handler
+        val sr = ScaledResolution(mc)
+        val renderPos = mc.renderManager.renderPos
+
+        for (player in world.playerEntities) {
+            if (!ravenShows(player)) continue
+            val (ix, iy, iz) = player.interpolatedPosition(player.lastTickPos) - renderPos
+            val hw = player.width / 2.0
+            val bb = AxisAlignedBB(
+                ix - hw, iy, iz - hw,
+                ix + hw, iy + player.height + (if (player.isSneaking) -0.2 else 0.1), iz + hw
+            ).expand(0.1, 0.1, 0.1)
+
+            var any = false
+            var minXf = Float.MAX_VALUE
+            var minYf = Float.MAX_VALUE
+            var maxXf = -Float.MAX_VALUE
+            var maxYf = -Float.MAX_VALUE
+            for (corner in appleCorners(bb)) {
+                val point = ESPUtil.projectOn2D(corner[0].toFloat(), corner[1].toFloat(), corner[2].toFloat(), sr.scaleFactor)
+                    ?: continue
+                if (point.z < 0F || point.z >= 1F) continue
+                any = true
+                minXf = minOf(minXf, point.x)
+                minYf = minOf(minYf, point.y)
+                maxXf = maxOf(maxXf, point.x)
+                maxYf = maxOf(maxYf, point.y)
+            }
+            if (!any) continue
+            if (maxXf < -40F || minXf > sr.scaledWidth + 40F || maxYf < -40F || minYf > sr.scaledHeight + 60F) continue
+            ravenEntityPosMap[player] = floatArrayOf((minXf + maxXf) / 2F, minYf)
+        }
+    }
+
+    private val ravenRender2D = handler<Render2DEvent> {
+        if (mode != "Raven" || ravenEntityPosMap.isEmpty()) return@handler
+        val self = mc.thePlayer
+        val entries = ravenEntityPosMap.entries.sortedByDescending { self?.getDistanceSqToEntity(it.key) ?: 0.0 }
+        for (entry in entries) {
+            ravenDrawTag(entry.key, entry.value[0], entry.value[1])
+        }
+        color(1F, 1F, 1F, 1F)
+        enableTexture2D()
+    }
+
+    private fun ravenShows(player: EntityPlayer): Boolean {
+        val self = mc.thePlayer ?: return false
+        if (player === self && (!ravenRenderSelf || mc.gameSettings.thirdPersonView == 0)) return false
+        if (player.isDead || player.deathTime != 0 || player.isSpectator || player.isPlayerSleeping) return false
+        if (self.getDistanceSqToEntity(player) > ravenDistance * ravenDistance) return false
+        if (!ravenShowInvis && player.isInvisible) return false
+        return true
+    }
+
+    private fun ravenDrawTag(player: EntityPlayer, headX: Float, headY: Float) {
+        val u = ravenUnit
+        val self = mc.thePlayer
+        val distance = if (self == null || player === self) 0F else self.getDistanceToEntity(player)
+        val auto = if (ravenAutoScale) (7F / max(2F, distance)).coerceIn(0.55F, 1.1F) else 1F
+        val s = ravenScale * auto
+
+        val pad = 5F * u
+        val gap = 4F * u
+        val plateH = 18F * u
+        val radius = 9F * u
+        val tile = 20F * u
+        val tileGap = 2F * u
+        val headGap = 6F * u
+
+        val base = ravenTextColor
+        val textColor = base.rgb
+        val rankColor = base.withAlpha((base.alpha * 0.85F).toInt()).rgb
+        val faintColor = base.withAlpha((base.alpha * 0.65F).toInt()).rgb
+
+        val pieces = ArrayList<RavenPiece>(5)
+        if (ravenShowRank) {
+            val rank = ravenRank(player)
+            if (rank.isNotEmpty()) {
+                pieces += RavenPiece(rank, ravenInfoFont.getStringWidth(rank).toFloat(), rankColor, false)
+            }
+        }
+        val nameText = player.displayName.formattedText
+        pieces += RavenPiece(nameText, ravenNameFont.getStringWidth(nameText).toFloat(), textColor, true)
+        if (ravenShowHealth) {
+            val max = max(1F, player.maxHealth)
+            val fraction = (player.health / max).coerceIn(0F, 1F)
+            val healthText = "${(player.health + player.absorptionAmount).roundToInt()}hp"
+            pieces += RavenPiece(healthText, ravenInfoFont.getStringWidth(healthText).toFloat(), ravenHealthColor(fraction), false)
+        }
+        if (ravenShowPing) {
+            val ping = player.getPing()
+            if (ping > 0) {
+                val pingText = "${ping}ms"
+                pieces += RavenPiece(pingText, ravenInfoFont.getStringWidth(pingText).toFloat(), ravenPingColor(ping), false)
+            }
+        }
+        if (ravenShowDistance && self != null && player !== self) {
+            val distanceText = "${distance.roundToInt()}m"
+            pieces += RavenPiece(distanceText, ravenInfoFont.getStringWidth(distanceText).toFloat(), faintColor, false)
+        }
+
+        var textWidth = 0F
+        for (i in pieces.indices) {
+            textWidth += pieces[i].width
+            if (i > 0) textWidth += gap
+        }
+        val plateWidth = textWidth + pad * 2F
+
+        val opacity = (ravenBackgroundOpacity / 100F).coerceIn(0F, 1F)
+        val background = ravenBackground && opacity > 0.01F
+        val bgColor = ravenBackgroundColor.withAlpha((opacity * 255F).roundToInt())
+        val outlineColor = ravenBackgroundColor.withAlpha((opacity * 0.6F * 255F).roundToInt())
+
+        val equipment = if (ravenShowItems) ravenEquipment(player) else emptyList()
+        val strip = if (equipment.isEmpty()) 0F else equipment.size * tile + (equipment.size - 1) * tileGap
+        val tileTop = -plateH - tileGap - tile
+
+        pushMatrix()
+        translate(headX, headY - headGap * s, 0F)
+        scale(s, s, 1F)
+
+        if (background) {
+            val left = -plateWidth / 2F
+            if (ravenOutline) {
+                RoundedUtil.drawRound(left - u, -plateH - u, plateWidth + u * 2F, plateH + u * 2F, radius + u, outlineColor)
+            }
+            RoundedUtil.drawRound(left, -plateH, plateWidth, plateH, radius, bgColor)
+        }
+
+        var cursor = -textWidth / 2F
+        for (piece in pieces) {
+            val font = if (piece.name) ravenNameFont else ravenInfoFont
+            val textY = -plateH / 2F - font.FONT_HEIGHT / 2F + 1F
+            font.drawString(piece.text, cursor, textY, piece.color)
+            cursor += piece.width + gap
+        }
+
+        if (equipment.isNotEmpty()) {
+            var tileCursor = -strip / 2F
+            for (stack in equipment) {
+                if (background) {
+                    RoundedUtil.drawRound(tileCursor, tileTop, tile, tile, 5F * u, bgColor)
+                }
+                enableTexture2D()
+                enableBlend()
+                tryBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, 1, 0)
+                appleRenderItemStack(stack, tileCursor + 2F * u, tileTop + 2F * u, u)
+                enableTexture2D()
+                enableBlend()
+                tileCursor += tile + tileGap
+            }
+        }
+
+        popMatrix()
+        color(1F, 1F, 1F, 1F)
+    }
+
+    private fun ravenRank(player: EntityPlayer): String {
+        val team = player.team
+        if (team is ScorePlayerTeam) {
+            val prefix = team.colorPrefix ?: return ""
+            return EnumChatFormatting.getTextWithoutFormattingCodes(prefix).trim()
+        }
+        return ""
+    }
+
+    private fun ravenEquipment(player: EntityPlayer): List<ItemStack> {
+        val items = ArrayList<ItemStack>(5)
+        for (slot in 4 downTo 1) {
+            player.getEquipmentInSlot(slot)?.let { items += it }
+        }
+        player.heldItem?.let { items += it }
+        return items
+    }
+
+    private fun ravenHealthColor(fraction: Float): Int {
+        val t = fraction.coerceIn(0F, 1F)
+        val from = Color(224, 91, 91)
+        val to = Color(95, 211, 95)
+        return Color(
+            (from.red + (to.red - from.red) * t).roundToInt(),
+            (from.green + (to.green - from.green) * t).roundToInt(),
+            (from.blue + (to.blue - from.blue) * t).roundToInt()
+        ).rgb
+    }
+
+    private fun ravenPingColor(ping: Int): Int = when {
+        ping < 120 -> Color(95, 211, 95).rgb
+        ping < 250 -> Color(232, 197, 71).rgb
+        else -> Color(224, 91, 91).rgb
     }
 }

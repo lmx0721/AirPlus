@@ -324,6 +324,19 @@ object Scaffold : Module("Scaffold", Category.WORLD, Keyboard.KEY_I) {
             return isYawDiagonal && (isMovingDiagonal || isStrafing)
         }
 
+    /**
+     * ReverseYaw 的水平基准角：移动中取移动方向的反方向（移动方向 + 180°），
+     * 静止时取当前视角的反方向（视角 + 180°，转向后方）。
+     */
+    private fun reverseYawBase(): Float {
+        val player = mc.thePlayer ?: return 0f
+        return if (player.isMoving) {
+            MovementUtils.direction.toDegreesF() + 180f
+        } else {
+            player.rotationYaw + 180f
+        }
+    }
+
     // Telly
     private var ticksUntilJump = 0
     private var blocksUntilAxisChange = 0
@@ -342,10 +355,12 @@ object Scaffold : Module("Scaffold", Category.WORLD, Keyboard.KEY_I) {
         launchY = player.posY.roundToInt()
         blocksUntilAxisChange = 0
 
-        // ReverseYaw 提前转头：启用后立刻转头，低头固定 90°（垂直向下），朝向按屏幕视角取整（直行 90°、斜向 45°）
+        // ReverseYaw 提前转头：启用后立刻转头，低头固定 90°（垂直向下），
+        // 水平朝向取移动方向的反方向（静止时取当前视角的反方向），按屏幕视角取整（直行 90°、斜向 45°）
         if (reverseYawAhead && options.rotationMode == "ReverseYaw") {
             val step = if (isLookingDiagonally) 45f else 90f
-            val target = MathHelper.wrapAngleTo180_float(round(player.rotationYaw / step) * step)
+            val baseYaw = reverseYawBase()
+            val target = MathHelper.wrapAngleTo180_float(round(baseYaw / step) * step)
 
             setTargetRotation(Rotation(target, 90f).fixedSensitivity(), options)
         }
@@ -1443,12 +1458,18 @@ object Scaffold : Module("Scaffold", Category.WORLD, Keyboard.KEY_I) {
 
         var rotation = toRotation(vec, false)
 
-        val roundYaw90 = round(rotation.yaw / 90f) * 90f
         val roundYaw45 = round(rotation.yaw / 45f) * 45f
 
         rotation = when (options.rotationMode) {
             "Stabilized" -> Rotation(roundYaw45, rotation.pitch)
-            "ReverseYaw" -> Rotation(if (!isLookingDiagonally) roundYaw90 else roundYaw45, rotation.pitch)
+            // ReverseYaw：水平朝向取移动方向的反方向（静止取视角反方向）并取整，
+            // pitch 保持朝向放置点不变，保证射线仍能命中脚下方块
+            "ReverseYaw" -> Rotation(
+                MathHelper.wrapAngleTo180_float(
+                    round(reverseYawBase() / (if (isLookingDiagonally) 45f else 90f)) *
+                        (if (isLookingDiagonally) 45f else 90f)
+                ), rotation.pitch
+            )
             else -> rotation
         }.fixedSensitivity()
 

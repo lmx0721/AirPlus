@@ -170,6 +170,8 @@
         "module.blockESP.description": "Allows you to see a selected block through walls.",
         
         "module.blockOverlay.description": "Allows you to change the design of the block overlay.",
+
+        "module.breakProgress.description": "Shows the block break progress on the block you are mining.",
         
         "module.blockWalk.description": "Allows you to walk on non-fullblock blocks.",
 
@@ -341,8 +343,12 @@
         "module.potionSpoof.description": "Allows the player to have potion effects without actually having the potion.",
         
         "module.projectiles.description": "Allows you to see where arrows will land.",
+
+        "module.projectileFX.description": "Adds energy ribbons, halos and impact bursts to projectiles.",
         
         "module.prophuntESP.description": "Allows you to see disguised players in PropHunt.",
+
+        "module.weaponModel.description": "Replaces held weapons with animated 3D models.",
 
         "module.reach.description": "Increases your reach.",
         
@@ -354,6 +360,8 @@
         
         "module.reverseStep.description": "Allows you to step down blocks faster.",
         
+        "module.rainDrops.description": "Shows rain droplets on screen without blurring the background.",
+
         "module.rotations.description": "Allows you to see server-sided head and body rotations.",
 
         "module.rotationRecorder.description": "Records your real rotations for AI-learned aiming, tagging each tick with scene ground truth (locate / adjust / track). Enable AimBall for the aim mini-game: click on the ball (or keep aiming at it) to relocate it and record aim data; set BallSpeed > 0 to let the ball wander and record tracking data.",

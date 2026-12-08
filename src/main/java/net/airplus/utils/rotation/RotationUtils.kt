@@ -423,12 +423,24 @@ object RotationUtils : MinecraftInstance, Listenable {
         ) {
             when (settings.aimMode) {
                 "Noise3" -> settings.noise3Context?.let { noise3GeneratedDiff(it, currentRotation) }
+                // Vape PID 旋转引擎（SilentAura 忠实移植）：输出为 gcd 对齐的每 tick 步进；
+                // 本 tick 无增量时返回零增量（保持 currentRotation 不动），不得回退默认管线
+                "Vape" -> settings.vapeContext?.let {
+                    it.stepVape(currentRotation, lastRotations[1]) ?: (0f to 0f)
+                }
+                // Kiss Linear 引擎（SilentAura 忠实移植）：输出已按 gcd 量化（可含
+                // off-grid 抖动），不可再过 withGCD()，否则网格抖动特征会被抹平
+                "Kiss" -> settings.vapeContext?.stepKiss(currentRotation)
                 else -> aiGeneratedDiff(settings, yawDiff, pitchDiff)
             }
         } else null
         if (aiDiff != null) {
             settings?.updateSimulateShortStopData(aiDiff.first)
-            return currentRotation.plus(Rotation(aiDiff.first.withGCD(), aiDiff.second.withGCD()))
+            return if (settings?.aimMode == "Kiss") {
+                currentRotation.plus(Rotation(aiDiff.first, aiDiff.second)).withLimitedPitch()
+            } else {
+                currentRotation.plus(Rotation(aiDiff.first.withGCD(), aiDiff.second.withGCD()))
+            }
         }
 
         var (straightLineYaw, straightLinePitch) = run {
@@ -903,13 +915,15 @@ object RotationUtils : MinecraftInstance, Listenable {
             // 钉在 (真实 Yaw, 锁定 Pitch)，直到模块解除锁定（如禁用时置 null）才自然回归。
             if (settings.lockedResetPitch == null && isDifferenceAcceptableForReset(serverRotation, resetTarget, settings)) {
                 settings.noise3Context = null
+                settings.vapeContext = null
                 resetRotation()
                 return
             }
 
-            // 回归真实视角路径：目标已丢失，清掉残留的 Noise3 上下文，
+            // 回归真实视角路径：目标已丢失，清掉残留的 Noise3 / Vape 上下文，
             // 避免过期瞄准点在此路径把视角重新拉向死目标（审查 B1）
             settings.noise3Context = null
+            settings.vapeContext = null
 
             val resetRotation = limitAngleChange(serverRotation, resetTarget, settings).fixedSensitivity()
             currentRotation = resetRotation
@@ -926,6 +940,9 @@ object RotationUtils : MinecraftInstance, Listenable {
             limitAngleChange(serverRotation, it, settings).let { rotation ->
                 if (!settings.applyServerSide) {
                     rotation.toPlayer(player)
+                } else if (settings.aimMode == "Kiss") {
+                    // Kiss 输出含 off-grid 抖动（±factor*gcd 偏移），不能吸附回 gcd 网格
+                    currentRotation = rotation.withLimitedPitch()
                 } else {
                     currentRotation = rotation.fixedSensitivity()
                 }

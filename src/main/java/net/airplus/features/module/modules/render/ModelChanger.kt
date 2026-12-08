@@ -8,6 +8,7 @@ package net.airplus.features.module.modules.render
 import net.airplus.config.ListValue
 import net.airplus.features.module.Category
 import net.airplus.features.module.Module
+import net.airplus.features.module.modules.client.GuiImage
 import net.airplus.ui.client.hud.element.elements.Gif
 import net.airplus.utils.client.ClientUtils
 import net.airplus.utils.render.AnimatedImage
@@ -20,6 +21,7 @@ import net.minecraft.entity.Entity
 import net.minecraft.entity.player.EntityPlayer
 import net.minecraft.util.ResourceLocation
 import org.lwjgl.opengl.GL11
+import kotlin.math.round
 import java.awt.Color
 import java.io.File
 
@@ -38,12 +40,16 @@ import java.io.File
  * - Rotation：billboard 绕竖直轴的额外旋转角（-180°..180°，叠加在朝向玩家之上）；
  * - Color：贴图染色（含 alpha，png/gif 透明通道按源像素与染色 alpha 混合），
  *   并按环境亮度调制，避免黑暗处全亮突兀；
- * - GIF 选择 / 图片 选择：MusicPlayer 同款「下拉框 + 目录扫描」——扫描客户端数据
- *   目录下 gif 文件夹（与 HUD Gif 组件共用同一目录，5s 节流 + 启用/选择变化时重扫，
- *   文件消失自动回退内置），
+ * - GIF 选择 / 图片 选择：MusicPlayer 同款「下拉框 + 目录扫描」——GIF 项扫描客户端数据
+ *   目录下 gif 文件夹（与 HUD Gif 组件共用同一目录），图片项扫描 images 文件夹
+ *   （与 GuiImage 共用同一目录；旧版 ModelChanger 的 Image 目录已废弃，5s 节流 +
+ *   启用/选择变化时重扫，文件消失自动回退内置），
  *   GIF 项从 .gif 文件选、图片项从 .png/.jpg/.jpeg 文件选；不选则用 jar 内置资源
  *   （tomorin.gif / deobf.jpg），png/gif 保留 alpha；
- * - Folder：按钮式设置，用系统文件管理器打开 gif 目录（与 HUD Gif 组件共用）。
+ * - Folder：按钮式设置，用系统文件管理器打开 gif 目录（与 HUD Gif 组件共用）；
+ *   Images Folder：打开 images 目录（与 GuiImage 共用）。
+ * - Sprite8：可选 8 向精灵式渲染——billboard 不再平滑面向相机，而是把面向角按
+ *   45° 一档量化（八向），模拟老式 RPG 精灵图的阶梯转向效果。
  *
  * 应用点（全部由 mixin 调用，主线程渲染期执行，均为 O(1) 查表）：
  * - MixinRendererLivingEntity#doRender HEAD：Image/GIF 模式画 billboard 并 cancel；
@@ -76,6 +82,7 @@ object ModelChanger : Module("ModelChanger", Category.RENDER) {
 
     // billboard 设置
     private val rotation by float("Rotation", 0F, -180F..180F, "°")
+    private val sprite8 by boolean("Sprite8", false)
     private val colorValue by color("Color", Color.WHITE)
 
     /** jar 内置默认资源 */
@@ -86,9 +93,13 @@ object ModelChanger : Module("ModelChanger", Category.RENDER) {
     private const val BUILTIN_GIF = "默认 GIF"
     private const val BUILTIN_IMAGE = "默认 图片"
 
-    /** 扫描目录：与 HUD Gif 组件共用客户端数据目录下的 gif 文件夹 */
-    private val imageDir: File
+    /** 扫描目录：GIF 用客户端数据目录下的 gif 文件夹（与 HUD Gif 组件共用） */
+    private val gifDir: File
         get() = Gif.gifDir
+
+    /** 扫描目录：静态图片用 images 文件夹（与 GuiImage 共用，懒加载时已 mkdirs） */
+    private val imagesFolder: File
+        get() = GuiImage.imageFolder
 
     private val imageExtensions = setOf("gif", "png", "jpg", "jpeg")
 
@@ -103,8 +114,9 @@ object ModelChanger : Module("ModelChanger", Category.RENDER) {
     private lateinit var gifPickValue: ListValue
     private lateinit var imagePickValue: ListValue
 
-    /** 按钮式设置：开启时用系统文件管理器打开 gif 文件夹，随后自动复位 */
+    /** 按钮式设置：开启时用系统文件管理器打开对应文件夹，随后自动复位 */
     private val folderValue = boolean("Folder", false)
+    private val imagesFolderValue = boolean("Images Folder", false)
 
     init {
         // MusicPlayer 同款：先赋值保住 ListValue 静态类型，再挂 onChanged（链式会丢失类型）
@@ -119,14 +131,26 @@ object ModelChanger : Module("ModelChanger", Category.RENDER) {
             reloadImageSource()
         }
 
-        // Folder：打开 GIF/图片存放目录（与 HUD Gif 组件共用，Gif.gifDir 懒加载时已 mkdirs）
+        // Folder：打开 GIF 存放目录（与 HUD Gif 组件共用，Gif.gifDir 懒加载时已 mkdirs）
         folderValue.onChanged { opened ->
             if (opened) {
                 folderValue.set(false)
                 try {
-                    java.awt.Desktop.getDesktop().open(imageDir)
+                    java.awt.Desktop.getDesktop().open(gifDir)
                 } catch (e: Throwable) {
-                    ClientUtils.LOGGER.warn("[ModelChanger] Failed to open image folder: ${imageDir.absolutePath}", e)
+                    ClientUtils.LOGGER.warn("[ModelChanger] Failed to open gif folder: ${gifDir.absolutePath}", e)
+                }
+            }
+        }
+
+        // Images Folder：打开静态图片存放目录（与 GuiImage 共用）
+        imagesFolderValue.onChanged { opened ->
+            if (opened) {
+                imagesFolderValue.set(false)
+                try {
+                    java.awt.Desktop.getDesktop().open(imagesFolder)
+                } catch (e: Throwable) {
+                    ClientUtils.LOGGER.warn("[ModelChanger] Failed to open images folder: ${imagesFolder.absolutePath}", e)
                 }
             }
         }
@@ -223,7 +247,10 @@ object ModelChanger : Module("ModelChanger", Category.RENDER) {
         // 面向玩家：局部 +Z 法线经 rotate(180-θ) 后正对相机方向（θ = playerViewY），
         // 局部 +X 与相机右向量重合 → 贴图不镜像；此前用 -θ 会让 billboard 背对玩家、
         // 贴图左右反过来了
-        GlStateManager.rotate(180F - mc.renderManager.playerViewY + rotation, 0F, 1F, 0F)
+        // Sprite8：把面向角按 45° 一档量化（八向阶梯转向，模拟老式 RPG 精灵图）
+        val facingYaw = 180F - mc.renderManager.playerViewY + rotation
+        val steppedYaw = if (sprite8) round(facingYaw / 45F) * 45F else facingYaw
+        GlStateManager.rotate(steppedYaw, 0F, 1F, 0F)
 
         GL11.glDisable(GL11.GL_LIGHTING)
         OpenGlHelper.setActiveTexture(OpenGlHelper.lightmapTexUnit)
@@ -265,18 +292,22 @@ object ModelChanger : Module("ModelChanger", Category.RENDER) {
         GlStateManager.popMatrix()
     }
 
-    /** 扫描 gif 目录并刷新下拉框（5s 节流）；选择失效自动回退内置，文件新增后自动生效。 */
+    /** 扫描 gif / images 目录并刷新下拉框（5s 节流）；选择失效自动回退内置，文件新增后自动生效。 */
     private fun rescanSources(force: Boolean = false) {
         val now = System.currentTimeMillis()
         if (!force && now - lastScanTime < 5000L) return
         lastScanTime = now
 
-        val files = imageDir.walk()
+        val gifCandidates = gifDir.walk()
             .filter { it.isFile && it.extension.lowercase() in imageExtensions }
             .sortedBy { it.nameWithoutExtension.lowercase() }
             .toList()
-        gifFiles = files.filter { it.extension.equals("gif", true) }
-        imageFiles = files.filter { !it.extension.equals("gif", true) }
+        val imageCandidates = imagesFolder.walk()
+            .filter { it.isFile && it.extension.lowercase() in imageExtensions }
+            .sortedBy { it.nameWithoutExtension.lowercase() }
+            .toList()
+        gifFiles = gifCandidates.filter { it.extension.equals("gif", true) }
+        imageFiles = imageCandidates.filter { !it.extension.equals("gif", true) }
 
         val gifNames = mutableListOf(BUILTIN_GIF).apply { addAll(gifFiles.map { it.name }) }
         val imageNames = mutableListOf(BUILTIN_IMAGE).apply { addAll(imageFiles.map { it.name }) }
@@ -309,7 +340,7 @@ object ModelChanger : Module("ModelChanger", Category.RENDER) {
     }
 
     override fun onEnable() {
-        // 启用时立即扫描一次 gif 目录（不依赖 billboard 渲染帧的 5s 节流）
+        // 启用时立即扫描一次 gif / images 目录（不依赖 billboard 渲染帧的 5s 节流）
         rescanSources(force = true)
     }
 

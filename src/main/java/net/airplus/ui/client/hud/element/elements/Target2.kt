@@ -12,6 +12,7 @@ import net.airplus.event.Listenable
 import net.airplus.event.Render3DEvent
 import net.airplus.event.handler
 import net.airplus.features.module.modules.combat.KillAura
+import net.airplus.features.module.modules.combat.TPAura
 import net.airplus.features.module.modules.misc.AntiBot
 import net.airplus.features.module.modules.render.getMixedColor
 import net.airplus.utils.client.ClientThemesUtils
@@ -19,6 +20,7 @@ import net.airplus.ui.client.hud.designer.GuiHudDesigner
 import net.airplus.ui.client.hud.element.Border
 import net.airplus.ui.client.hud.element.Element
 import net.airplus.ui.client.hud.element.ElementInfo
+import net.airplus.ui.client.hud.element.elements.targets2.HealthBypass
 import net.airplus.ui.client.hud.element.elements.targets2.TargetStyle
 import net.airplus.ui.client.hud.element.elements.targets2.impl.*
 import net.airplus.utils.render.*
@@ -62,6 +64,13 @@ class Target2 : Element("Target2"), Listenable {
     val multiAnimSpeed by float("Multi-AnimSpeed", 300F, 50F..800F) { multiTargetValue }
 
     val showWithChatOpen by boolean("Show-ChatOpen", true)
+
+    // Health bypass：以「我方武器/药水/暴击 − 对方护甲/药水/格挡」计算目标真实血量并覆盖显示，
+    // Smart 模式下仅在目标血量异常（服务器伪造：恒定数值/随机跳动）时启用（见 HealthBypass）
+    private val healthBypassSetting = boolean("Health-Bypass", false).onChanged { Target2.bypassEnabled = it }
+    private val healthBypassValue by healthBypassSetting
+    private val bypassModeValue by choices("Bypass-Mode", arrayOf("Always", "Smart"), "Smart") { healthBypassValue }
+        .onChanged { Target2.bypassSmart = it == "Smart" }
 
     // 跟随模式：把整个 Target2 画在目标玩家的屏幕投影位置上（默认 (0,0) 即锚在玩家身体中央，
     // 面板横竖都相对玩家居中，Follow-OffsetX/Y 只在此基准上叠加）
@@ -249,7 +258,6 @@ class Target2 : Element("Target2"), Listenable {
         get().clear()
         addValue(styleValue)
         existingValues.forEach { addValue(it) }
-
         val styles = arrayOf(
             Arc(this),
             Armor(this),
@@ -289,10 +297,17 @@ class Target2 : Element("Target2"), Listenable {
         styleValue.values = styleList.map { it.name }.toTypedArray()
 
         styleList.forEach { addValues(it.values) }
+
+        // 触发 HealthBypass object 初始化（注册 AttackEvent/PacketEvent/UpdateEvent/WorldEvent 监听）
+        @Suppress("unused") val healthBypassHook = HealthBypass
     }
 
     override fun drawElement(): Border? {
         val isEditing = mc.currentScreen is GuiHudDesigner
+
+        // Health bypass 设置同步（onChanged 只覆盖 GUI 修改，配置重载走这里）
+        Target2.bypassEnabled = healthBypassValue
+        Target2.bypassSmart = bypassModeValue == "Smart"
 
         if (isEditing) {
             mainTarget = mc.thePlayer
@@ -301,9 +316,11 @@ class Target2 : Element("Target2"), Listenable {
             mainTarget = null
         } else {
             val kaTarget = KillAura.target
+            val tpTarget = if (TPAura.handleEvents()) TPAura.currentTarget else null
             val attackT = if (!onlyKillAuraValue) latestAttackTarget() else null
             mainTarget = when {
                 kaTarget != null && kaTarget is EntityPlayer -> kaTarget as EntityPlayer
+                tpTarget != null && tpTarget is EntityPlayer -> tpTarget as EntityPlayer
                 attackT != null -> attackT
                 mc.currentScreen is GuiChat && showWithChatOpen -> mc.thePlayer
                 else -> null
@@ -566,6 +583,12 @@ class Target2 : Element("Target2"), Listenable {
         } else {
             if (KillAura.handleEvents()) {
                 for (t in KillAura.targets) {
+                    if (t is EntityPlayer && t !== mc.thePlayer && !t.isDead && t.isEntityAlive && !AntiBot.isBot(t)) alive.add(t)
+                }
+            }
+            if (TPAura.handleEvents()) {
+                // TPAura 的攻击队列目标也纳入显示
+                for (t in TPAura.targets) {
                     if (t is EntityPlayer && t !== mc.thePlayer && !t.isDead && t.isEntityAlive && !AntiBot.isBot(t)) alive.add(t)
                 }
             }
@@ -862,6 +885,10 @@ class Target2 : Element("Target2"), Listenable {
     companion object {
         /** 普通攻击目标的保留窗口（毫秒） */
         const val ATTACK_KEEP_MS = 3000L
+
+        /** Health bypass 全局镜像（HealthBypass.handleEvents 读取，drawElement 每帧同步） */
+        var bypassEnabled = false
+        var bypassSmart = true
     }
 
     fun getFadeProgress() = animProgress

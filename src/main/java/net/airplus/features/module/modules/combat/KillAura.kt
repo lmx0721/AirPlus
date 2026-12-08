@@ -56,6 +56,8 @@ import net.airplus.utils.rotation.RotationUtils.toRotation
 import net.airplus.utils.rotation.aim.AimScene
 import net.airplus.utils.rotation.aim.Noise3Context
 import net.airplus.utils.rotation.aim.Noise3Params
+import net.airplus.utils.rotation.vape.AimJitter
+import net.airplus.utils.rotation.vape.VapeRotationContext
 import net.airplus.utils.simulation.SimulatedPlayer
 import net.airplus.utils.timing.MSTimer
 import net.airplus.utils.timing.TickedActions.nextTick
@@ -281,14 +283,26 @@ object KillAura : Module("KillAura", Category.COMBAT, Keyboard.KEY_R) {
      *   FailSwing / SwingOnlyInAir 不再强制启用（默认关闭）。
      * - Template / Neural：AI 学习转头（无转头速度设置），无数据时自动回退 Legacy 管线。
      * - Noise3：C40N 路径规划器转头（无转头速度设置），参数面板见下方 Noise3 组。
+     * - Vape：Vape v4 SilentAura 的原始 PID 旋转引擎（忠实移植，见 VapeRotation.kt），
+     *   参数面板见下方 Vape 组。
+     * - Kiss：Vape SilentAura 的 KissClient Linear 引擎（忠实移植），参数面板见下方 Kiss 组。
      */
     private val rotationModeValue = choices(
-        "RotationMode", arrayOf("Legacy", "Simple", "Template", "Neural", "Noise3"), "Legacy"
+        "RotationMode", arrayOf("Legacy", "Simple", "Template", "Neural", "Noise3", "Vape", "Kiss"), "Legacy"
     ) { options.rotationsActive }
     private val rotationMode by rotationModeValue
 
     private val isSimpleMode
         get() = rotationMode == "Simple"
+
+    private val isVapeMode
+        get() = rotationMode == "Vape"
+
+    private val isKissMode
+        get() = rotationMode == "Kiss"
+
+    private val isVapeRotation
+        get() = isVapeMode || isKissMode
 
     /** Simple 模式固定转头速度（每 tick 度数，同时控制水平与竖直方向）。 */
     private val rotationSpeedValue = int("RotationSpeed", 60, 1..180) { isSimpleMode }
@@ -316,35 +330,35 @@ object KillAura : Module("KillAura", Category.COMBAT, Keyboard.KEY_R) {
     private val distanceFactor by floatRange("DistanceFactor", 5F..10F, 1F..10F) { generateClicksBasedOnDist }
 
     private val generateSpotBasedOnDistance by boolean("GenerateSpotBasedOnDistance", false) {
-        !isSimpleMode && options.rotationsActive
+        !isSimpleMode && !isVapeRotation && options.rotationsActive
     }
 
-    // Simple 模式下随机化整组隐藏且不生效（randomizationChosen 依赖 generalApply）
+    // Simple / Vape / Kiss 模式下随机化整组隐藏且不生效（randomizationChosen 依赖 generalApply）
     private val randomization = RandomizationSettings(this) {
-        options.rotationsActive && !isSimpleMode
+        options.rotationsActive && !isSimpleMode && !isVapeRotation
     }
-    private val outBorder by boolean("OutBorder", false) { !isSimpleMode && options.rotationsActive }
+    private val outBorder by boolean("OutBorder", false) { !isSimpleMode && !isVapeRotation && options.rotationsActive }
 
     // 竖直方向选点范围（hitbox 高度比例：0 = 脚底，1 = 头顶），取代旧的 Head/Body/Feet 三档。
     // 默认 0.1..0.9 与旧 Head..Feet 档位等价；searchCenter 会在该区间内均匀采样候选点。
     private val verticalBodySearchRangeValue = floatRange(
         "VerticalBodySearchRange", 0.1f..0.9f, 0f..1f
-    ) { !isSimpleMode && options.rotationsActive }
+    ) { !isSimpleMode && !isVapeRotation && options.rotationsActive }
     private val verticalBodySearchRange by verticalBodySearchRangeValue
 
     private val horizontalBodySearchRange by floatRange(
         "HorizontalBodySearchRange", 0f..1f, 0f..1f
-    ) { !isSimpleMode && options.rotationsActive }
+    ) { !isSimpleMode && !isVapeRotation && options.rotationsActive }
 
     private val fov by float("FOV", 180f, 0f..180f)
 
     // Prediction
-    private val predictClientMovement by int("PredictClientMovement", 2, 0..5) { !isSimpleMode }
+    private val predictClientMovement by int("PredictClientMovement", 2, 0..5) { !isSimpleMode && !isVapeRotation }
     private val predictOnlyWhenOutOfRange by boolean(
         "PredictOnlyWhenOutOfRange", false
-    ) { predictClientMovement != 0 && !isSimpleMode }
+    ) { predictClientMovement != 0 && !isSimpleMode && !isVapeRotation }
     // 保留 Value 引用：init 里把「转头模式」(RotationMode) 移到该值之后展示（rotation 相关设置的最下方）
-    private val predictEnemyPositionValue = float("PredictEnemyPosition", 1.5f, -1f..2f) { !isSimpleMode }
+    private val predictEnemyPositionValue = float("PredictEnemyPosition", 1.5f, -1f..2f) { !isSimpleMode && !isVapeRotation }
     private val predictEnemyPosition by predictEnemyPositionValue
 
     // AI 瞄准点改进（仅 Template / Neural 模式可见且生效；其余模式保持用户原始选点与预判）
@@ -392,6 +406,28 @@ object KillAura : Module("KillAura", Category.COMBAT, Keyboard.KEY_R) {
     private val n3ResyncDelayMs by float("Noise3重同步延迟ms", 0f, 0f..1000f) { rotationMode == "Noise3" }
     private val n3ResyncRateMin by float("Noise3重同步下限", 0.4f, 0f..1f) { rotationMode == "Noise3" }
     private val n3ResyncRateMax by float("Noise3重同步上限", 0.6f, 0f..1f) { rotationMode == "Noise3" }
+
+    // Vape 参数（仅 Vape 模式可见；对应 SilentAura 的 PID 旋转引擎设置）
+    private val vapeAimSpeedValue = float("VapeAimSpeed", 7f, 1f..10f) { isVapeMode }
+    private val vapeAimSpeed by vapeAimSpeedValue
+    /** 瞄准点区域：Center = 实体脚部坐标基准；Closest = hitbox 上离玩家最近的点。 */
+    private val vapeTargetArea by choices("VapeTargetArea", arrayOf("Center", "Closest"), "Center") { isVapeMode }
+
+    // Random aim（仅 Vape / Kiss 模式可见；SilentAura 的随机瞄准点，两种旋转引擎共用）
+    private val vapeRandomAimValue = boolean("VapeRandomAim", false) { isVapeRotation }
+    private val vapeRandomAim by vapeRandomAimValue
+    private val vapeRandomSizeValue = float("VapeRandomSize", 30f, 0f..100f) { vapeRandomAim }
+    private val vapeRandomSize by vapeRandomSizeValue
+    private val vapeRandomAimSpeedValue = float("VapeRandomAimSpeed", 2f, 0.1f..5f) { vapeRandomAim }
+    private val vapeRandomAimSpeed by vapeRandomAimSpeedValue
+
+    // Kiss 参数（仅 Kiss 模式可见；对应 SilentAura 的 KissClient Linear 引擎设置）
+    private val kissSpeedValue = float("KissSpeed", 30f, 5f..90f) { isKissMode }
+    private val kissSpeed by kissSpeedValue
+    private val kissJitterValue = float("KissJitter", 0.15f, 0f..1f) { isKissMode }
+    private val kissJitter by kissJitterValue
+    private val kissOffGridJitterValue = float("KissOffGridJitter", 0f, 0f..1f) { isKissMode }
+    private val kissOffGridJitter by kissOffGridJitterValue
 
     private val forceFirstHit by boolean("ForceFirstHit", false) { !respectMissCooldown && !useHitDelay }
 
@@ -521,6 +557,22 @@ object KillAura : Module("KillAura", Category.COMBAT, Keyboard.KEY_R) {
     // Switch Delay
     private val switchTimer = MSTimer()
 
+    // Vape 旋转状态（SilentAura 移植）：瞄准点抖动 / 随机瞄准 / PID 上下文
+    private val vapePitchJitter = AimJitter(-0.3, 0.25)
+    private val vapeXJitter = AimJitter(-0.15, 0.15)
+    private val vapeZJitter = AimJitter(-0.15, 0.15)
+    private val vapeContext = VapeRotationContext()
+    private val vapeRandom = java.util.Random()
+    private var lastVapeTarget: Entity? = null
+    // SilentAura.applyRandomAimTarget / lerpRandomAimPoint 状态
+    private val vapeRandomAimTimer = MSTimer()
+    private var vapeRandomAimTargetX = 0.0
+    private var vapeRandomAimTargetY = 0.0
+    private var vapeRandomAimTargetZ = 0.0
+    private var vapeRandomAimCurrentX = 0.0
+    private var vapeRandomAimCurrentY = 0.0
+    private var vapeRandomAimCurrentZ = 0.0
+
     // HurtTime AutoBlock 状态：本次格挡窗口剩余 tick / 上 tick 自己的 hurtTime
     private var hurtBlockTicksLeft = 0
     private var lastOwnHurtTime = 0
@@ -543,8 +595,10 @@ object KillAura : Module("KillAura", Category.COMBAT, Keyboard.KEY_R) {
     override fun onToggle(state: Boolean) {
         target = null
         targets.clear()
-        // 清掉 Noise3 上下文，避免模块关闭后残留上下文劫持视角重置路径（审查 B1）
+        // 清掉 Noise3 / Vape 上下文，避免模块关闭后残留上下文劫持视角重置路径（审查 B1）
         options.noise3Context = null
+        options.vapeContext = null
+        resetVapeState()
         hittable = false
         prevTargetEntities.clear()
         lastAttackTickPos = null
@@ -1036,6 +1090,7 @@ object KillAura : Module("KillAura", Category.COMBAT, Keyboard.KEY_R) {
         // Noise3Context 组装，残留的过期上下文会在视角重置路径里
         // 把 serverRotation 拉向已失效的瞄准点（审查 B1）
         options.noise3Context = null
+        options.vapeContext = null
 
         val switchMode = targetMode == "Switch"
 
@@ -1334,7 +1389,8 @@ object KillAura : Module("KillAura", Category.COMBAT, Keyboard.KEY_R) {
         // 客户端移动预判（PredictClientMovement）：Simple 模式隐藏该设置且不生效 ——
         // 预判会把眼睛移到未来位置，最近点瞄准便不再追踪可见 hitbox（瞄准点
         // 跟着外推位置漂移，表现为瞄准奇怪的地方 / 不实时），故 Simple 跳过模拟。
-        if (!isSimpleMode) {
+        // Vape / Kiss 旋转引擎自带 SilentAura 的瞄准点计算，同样不做客户端模拟。
+        if (!isSimpleMode && !isVapeRotation) {
             val selfPredictTicks = predictClientMovement
             val usePredictOnlyWhenOutOfRange = predictOnlyWhenOutOfRange
 
@@ -1388,6 +1444,8 @@ object KillAura : Module("KillAura", Category.COMBAT, Keyboard.KEY_R) {
         //   RotationSpeed，不做任何预判外推（预判设置在 Simple 下隐藏且不生效）。
         // - Noise3：主搜索结果作为瞄准点，另取一份无预判位置的瞄准点组成双点上下文，
         //   由 C40N 规划器在 performAngleChange 里决定每 tick 实际应用的旋转。
+        // - Vape / Kiss：SilentAura 瞄准点计算（抖动 + 随机瞄准），填入 VapeRotationContext，
+        //   由 Vape PID / KissClient Linear 引擎在 performAngleChange 里决定每 tick 旋转。
         // - 其余（Legacy / Template / Neural）：原有 searchCenter 管线。
         val rotation = when (options.aimMode) {
             "Simple" -> {
@@ -1396,6 +1454,14 @@ object KillAura : Module("KillAura", Category.COMBAT, Keyboard.KEY_R) {
                     return false
                 }
                 nearestPointRotation(entity)
+            }
+            "Vape", "Kiss" -> {
+                val aim = setupVapeRotation(entity)
+                if (aim == null) {
+                    player.setPosAndPrevPos(currPos, oldPos)
+                    return false
+                }
+                aim
             }
             "Noise3" -> {
                 val main = searchCenter(
@@ -1476,6 +1542,156 @@ object KillAura : Module("KillAura", Category.COMBAT, Keyboard.KEY_R) {
         player.setPosAndPrevPos(currPos, oldPos)
 
         return true
+    }
+
+    /**
+     * Vape / Kiss 旋转模式（SilentAura 忠实移植）的每 tick 瞄准点计算与上下文填充。
+     * 逐行对应 SilentAura.updateAim()（非 1.7.10 路径）的瞄准部分：
+     * 瞄准点（center/closest）→ 三轴慢速抖动 → 随机瞄准 → 期望 yaw/pitch 与特征量。
+     * 返回的旋转仅作为 setTargetRotation 的占位目标；本 tick 实际应用的旋转增量由
+     * VapeRotationContext 在 RotationUtils.performAngleChange 中步进产生。
+     */
+    private fun setupVapeRotation(entity: Entity): Rotation? {
+        val player = mc.thePlayer ?: return null
+        // SilentAura.updateAim() 入口：三轴瞄准点抖动推进（所有旋转引擎共用）
+        vapePitchJitter.update()
+        vapeXJitter.update()
+        vapeZJitter.update()
+
+        // 换目标：重置 PID 积分 / 随机化增益 / Kiss 抖动状态与 pending 步
+        if (entity !== lastVapeTarget) {
+            lastVapeTarget = entity
+            vapeContext.onTargetChanged(entity)
+        }
+
+        // ---- SilentAura.computeAimCoords() ----
+        val bb = entity.hitBox
+        val currX: Double
+        val currY: Double
+        val currZ: Double
+        val prevX: Double
+        val prevY: Double
+        val prevZ: Double
+        if (vapeTargetArea == "Closest") {
+            // RotationUtil.T(player, bb, 0, 0, 0)：玩家坐标逐轴 clamp 进目标 hitbox
+            // 得最近点；clamp 后与玩家坐标相同的轴 +0.01 微移（保持朝向定义）
+            val px = player.posX
+            val py = player.eyes.yCoord
+            val pz = player.posZ
+            var cx = px.coerceIn(bb.minX, bb.maxX)
+            val cy = py.coerceIn(bb.minY, bb.maxY)
+            var cz = pz.coerceIn(bb.minZ, bb.maxZ)
+            if (cx == px) cx += 0.01
+            if (cz == pz) cz += 0.01
+            currX = cx
+            currZ = cz
+            // Y 用目标脚部坐标（closest 模式忽略最近点的 Y，忠实 Vape 原版行为）
+            currY = entity.posY
+            prevX = currX - entity.motionX
+            prevY = entity.prevPosY
+            prevZ = currZ - entity.motionZ
+        } else {
+            currX = entity.posX
+            currY = entity.posY
+            currZ = entity.posZ
+            prevX = entity.prevPosX
+            prevY = entity.prevPosY
+            prevZ = entity.prevPosZ
+        }
+
+        val targetMotionX = currX - prevX
+        val targetMotionZ = currZ - prevZ
+        val horizontalTargetMotion = Math.hypot(targetMotionX, targetMotionZ)
+
+        // ---- SilentAura.updateAim()：瞄准点抖动 ----
+        val playerEyeY = player.posY + 1.62
+        val jitteredTargetX = currX + vapeXJitter.currentOffset * (1 + horizontalTargetMotion)
+        val jitteredTargetZ = currZ + vapeZJitter.currentOffset * (1 + horizontalTargetMotion)
+        val jitteredTargetY = if (playerEyeY < currY) {
+            currY + vapePitchJitter.currentOffset * 0.5
+        } else {
+            min(playerEyeY, currY + entity.height) - 0.275 + vapePitchJitter.currentOffset
+        }
+
+        // ---- SilentAura.updateAim()：随机瞄准（忠实 Vape：偏移向量语义）----
+        // randomAimTarget 是「相对零点的随机偏移」，指数逼近后叠加到抖动后的瞄准点上；
+        // 重抽周期 100..299 ms（100 + random.nextInt(200)）
+        var aimX = jitteredTargetX
+        var aimY = jitteredTargetY
+        var aimZ = jitteredTargetZ
+        if (vapeRandomAim) {
+            val playerBB = player.hitBox
+            val sizePercent = vapeRandomSize / 100.0
+            val xOff = (playerBB.maxX - playerBB.minX) * sizePercent * 0.5
+            val yOff = (playerBB.maxY - playerBB.minY) * sizePercent * 0.5
+            val zOff = (playerBB.maxZ - playerBB.minZ) * sizePercent * 0.5
+            if (vapeRandomAimTimer.hasTimePassed(100L + vapeRandom.nextInt(200))) {
+                vapeRandomAimTimer.reset()
+                vapeRandomAimTargetX = (Math.random() * 2.0 - 1.0) * xOff
+                vapeRandomAimTargetY = (Math.random() * 2.0 - 1.0) * yOff
+                vapeRandomAimTargetZ = (Math.random() * 2.0 - 1.0) * zOff
+            }
+            // 指数逼近：current += (target - current) * (randomAimSpeed * 0.08)
+            val lerpSpeed = vapeRandomAimSpeed * 0.08
+            vapeRandomAimCurrentX += (vapeRandomAimTargetX - vapeRandomAimCurrentX) * lerpSpeed
+            vapeRandomAimCurrentY += (vapeRandomAimTargetY - vapeRandomAimCurrentY) * lerpSpeed
+            vapeRandomAimCurrentZ += (vapeRandomAimTargetZ - vapeRandomAimCurrentZ) * lerpSpeed
+            aimX = jitteredTargetX + vapeRandomAimCurrentX
+            aimY = jitteredTargetY + vapeRandomAimCurrentY
+            aimZ = jitteredTargetZ + vapeRandomAimCurrentZ
+        }
+
+        // ---- 期望旋转与特征量（喂给 PID / Kiss 引擎） ----
+        // 期望 yaw：完整抖动 + 随机偏移后的瞄准点（rotationController.calculateRotation）
+        val aimVec = Vec3(aimX, aimY, aimZ)
+        val desiredYaw = toRotation(aimVec).yaw
+        // RotationUtil.h(player, targetX, jitteredTargetY, targetZ) 的 1.8.9 分支：
+        // pitch 基于玩家碰撞箱底部 + 1.6（眼高，即从眼睛计算），水平距离用「未抖动」的
+        // 目标 X/Z、竖直用抖动后的 Y（含随机瞄准偏移，Vape 原版在传参前已把随机偏移
+        // 并入 jitteredTargetY）。注意不可用 1.7.10 分支（player.N() - aimY，脚部坐标）——
+        // 同地面目标会算出约 -27° 的抬头角，瞄到目标上方空中。
+        val targetPitch = Math.toDegrees(
+            Math.atan2(player.hitBox.minY + 1.6 - aimY, Math.hypot(player.posX - currX, player.posZ - currZ))
+        ).toFloat()
+
+        val currRot = currentRotation
+        vapeContext.onTarget = currRot != null &&
+                raycastEntity(range.toDouble(), currRot.yaw, currRot.pitch) { it === entity } === entity
+
+        vapeContext.aimYaw = desiredYaw
+        vapeContext.aimPitch = targetPitch
+        // 距离 = 未抖动瞄准点距离（Vape 在抖动前用 player.i(targetX, targetY, targetZ) 求出）
+        vapeContext.aimDistance = player.getDistance(currX, currY, currZ)
+        vapeContext.targetDistance = player.getDistance(entity.posX, entity.posY, entity.posZ)
+        vapeContext.horizontalTargetMotion = horizontalTargetMotion
+        vapeContext.playerHorizontalSpeed = Math.hypot(player.motionX, player.motionZ).toFloat()
+        vapeContext.playerVerticalMotion = player.motionY
+        vapeContext.screenOpen = mc.currentScreen != null
+        vapeContext.aimSpeed = vapeAimSpeed
+        vapeContext.kissSpeed = kissSpeed
+        // Vape 原版直接把 "Kiss jitter" 设置值传给 setJitterScale（引擎内部乘 0.15 基值）
+        vapeContext.kissJitterScale = kissJitter
+        vapeContext.kissOffGridJitter = kissOffGridJitter
+
+        options.vapeContext = vapeContext
+
+        return Rotation(desiredYaw, targetPitch)
+    }
+
+    /** 关闭 / 换目标丢失时清理 Vape 旋转状态。 */
+    private fun resetVapeState() {
+        lastVapeTarget = null
+        vapeContext.resetAll()
+        vapePitchJitter.reset()
+        vapeXJitter.reset()
+        vapeZJitter.reset()
+        vapeRandomAimTimer.reset()
+        vapeRandomAimTargetX = 0.0
+        vapeRandomAimTargetY = 0.0
+        vapeRandomAimTargetZ = 0.0
+        vapeRandomAimCurrentX = 0.0
+        vapeRandomAimCurrentY = 0.0
+        vapeRandomAimCurrentZ = 0.0
     }
 
     /**

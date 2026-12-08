@@ -760,7 +760,10 @@ object InventoryCleaner : Module("InventoryCleaner", Category.PLAYER) {
         } else if (maxFoodStacks == 0)
             return false
 
-        val stackSaturation = item.getSaturationModifier(stack) * stack.stackSize
+        // 附魔金苹果计入远高于普通食物的价值权重：避免清理时在食物上限内丢掉附魔金苹果，
+        // 也让 Gapple / Food 排序位在 strictlyBest 比较时优先选中附魔金苹果（与 Gapple 的换位目标一致）
+        val stackSaturation = item.getSaturationModifier(stack) * stack.stackSize +
+            if (stack.isEnchantedGapple) 1000f else 0f
 
         val index = stacks.indexOf(stack)
 
@@ -1130,6 +1133,13 @@ object InventoryCleaner : Module("InventoryCleaner", Category.PLAYER) {
 
         new
     }.subjective() as ListValue
+
+    /**
+     * 排序设置（Slot1..Slot9）里指定为 Gapple 的快捷栏槽位（0..8）；
+     * 没有任何槽位指定 Gapple 时返回 -1。
+     */
+    fun gappleHotbarSlot(): Int =
+        SORTING_VALUES.indexOfFirst { it.get() == "Gapple" }.takeIf { it >= 0 } ?: -1
 }
 
 private val ITEMS_WHITELIST = arrayOf(

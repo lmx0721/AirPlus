@@ -93,6 +93,8 @@
 
         "module.modelChanger.description": "修改玩家渲染模型",
 
+        "module.faceESP.description": "给其他玩家整个容!",
+
         "module.fastBow.description": "让你射出弓箭的速度更快。",
 
         "module.hitBox.description": "增大目标的判定箱。",
@@ -170,6 +172,8 @@
         "module.blockESP.description": "允许你透过墙壁看到指定的方块。",
 
         "module.blockOverlay.description": "标记你所瞄准的方块。",
+
+        "module.breakProgress.description": "在正在挖掘的方块上显示破坏进度。",
 
         "module.blockWalk.description": "允许你在不完整的方块上行走。",
 
@@ -338,7 +342,11 @@
 
         "module.projectiles.description": "允许你看到投掷物的落点。",
 
+        "module.projectileFX.description": "为投掷物添加能量尾迹、光晕与落地冲击特效。",
+
         "module.prophuntESP.description": "允许你在道具躲猫猫中看到伪装的玩家。",
+
+        "module.weaponModel.description": "第一/第三人称武器模型与动作动画。",
 
         "module.reach.description": "增加你的攻击距离。",
 
@@ -349,6 +357,8 @@
         "module.resourcePackSpoof.description": "防止服务器强制下载其资源包。",
 
         "module.reverseStep.description": "允许你更快地走下方块。",
+
+        "module.rainDrops.description": "在屏幕上显示雨滴特效（不模糊背景）。",
 
         "module.rotations.description": "允许你看到你在服务器端的身体旋转。",
 
@@ -361,6 +371,8 @@
         "module.safeWalk.description": "防止你在方块边缘掉落。",
 
         "module.scaffold.description": "自动在你的脚下放方块。",
+
+        "module.legitScaffold.description": "更合法的自动搭路。",
 
         "module.serverCrasher.description": "允许你使某些服务器崩溃。",
 
@@ -428,11 +440,13 @@
         "module.armorBreak.description": "攻击时破甲",
         "module.attackEffect.description": "自定义攻击时显示的效果",
         "module.autoLFix.description": "自动嘲讽",
-        "module.autoDick.description": "自动建造一个可爱的建造",
+        "module.autoDick.description": "自动建造一个可爱的建筑",
         "module.fuck.description": "想知道这么多的玩家是哪里来的?在他们后面蹲下起立试试!",
         "module.bAHalo.description": "在头顶显示ba光环",
         "module.betterFPS.description": "提升帧数",
         "module.blockHit.description": "攻击后自动格挡",
+        "module.clutch.description": "预测轨迹，下落过深或掉虚空时自动放块自救",
+        "module.blockNotify.description": "受伤时提示格挡成功或失败",
         "module.camera.description": "自定义你的相机",
         "module.cape.description": "显示自定义披风",
         "module.client.description": "修改客户端设置",
@@ -442,7 +456,7 @@
         "module.deltaForce Style.description": "三角洲风格的界面样式。",
         "module.fastLadder.description": "让你更快地下梯子(oldgrim)",
         "module.followTargetHud.description": "显示当前目标信息",
-        "module.hanabiHUD.description": "Hanabi的界面",
+        "module.hanabiHUD.description": "Hanabi风格的界面",
         "module.hUDEdit.description": "自定义HUD 元素",
         "module.health.description": "在屏幕中间显示自己的血量",
         "module.island.description": "灵动岛",

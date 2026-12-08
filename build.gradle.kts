@@ -115,6 +115,9 @@ dependencies {
     shadowImpl("org.jetbrains.kotlin:kotlin-stdlib-jdk8:${kotlin_version}")
     shadowImpl("org.jetbrains.kotlinx:kotlinx-coroutines-core:${kotlin_coroutines_version}")
 
+    // Math library used by the weapon model renderer
+    shadowImpl("org.joml:joml:1.10.5")
+
     shadowImpl("com.formdev:flatlaf:3.5.4")
 
     shadowImpl("javazoom:jlayer:1.0.1")

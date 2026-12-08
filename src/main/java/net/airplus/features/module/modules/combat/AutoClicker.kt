@@ -20,15 +20,22 @@ import net.airplus.utils.extensions.getDistanceToEntityBox
 import net.airplus.utils.extensions.isBlock
 import net.airplus.utils.human.StackedClickGenerator
 import net.airplus.utils.human.StackedClickParams
+import net.airplus.utils.human.VapeClickEngine
 import net.airplus.utils.kotlin.RandomUtils
 import net.airplus.utils.kotlin.RandomUtils.nextFloat
+import net.airplus.utils.rotation.RotationUtils.getFixedAngleDelta
 import net.airplus.utils.timing.TimeUtils.randomClickDelay
 import net.minecraft.client.entity.EntityPlayerSP
+import net.minecraft.client.settings.GameSettings
 import net.minecraft.client.settings.KeyBinding
 import net.minecraft.entity.Entity
 import net.minecraft.entity.EntityLivingBase
 import net.minecraft.item.EnumAction
 import net.minecraft.item.ItemBlock
+import net.minecraft.util.MovingObjectPosition
+import kotlin.concurrent.thread
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.random.Random
 import kotlin.random.Random.Default.nextBoolean
 
@@ -42,11 +49,34 @@ object AutoClicker : Module("AutoClicker", Category.COMBAT) {
      * - 普通：原有随机 CPS 延迟（区间均匀采样）。
      * - 拟真堆叠：堆叠算法模拟真实人类点击 —— 慢漂移 / 连点惯性 / 疲劳累积 /
      *   双击打滑 / 走神卡顿 多层独立噪声逐层叠加（见 [StackedClickGenerator]）。
+     * - Vape：Vape v4 LeftClicker 引擎忠实移植（VapeClickEngine.kt）——
+     *   Normal/Extra/Extra+ 三种随机化 + 触发模式 + 按住点击 + 抖动，
+     *   点击节奏由后台点击循环驱动（press → hold → release）。
      */
-    private val mode by choices("模式", arrayOf("普通", "拟真堆叠"), "普通")
+    private val mode by choices("模式", arrayOf("普通", "拟真堆叠", "Vape"), "普通")
 
     private val isStackMode
         get() = mode == "拟真堆叠"
+
+    private val isVapeMode
+        get() = mode == "Vape"
+
+    // Vape 参数（仅 Vape 模式可见）
+    /** 随机化：Normal = 恒定 1000/cps；Extra = Legacy 分相位；Extra+ = CPS 漂移/疲劳状态机。 */
+    private val vapeRandomizationValue = choices("VapeRandomization", arrayOf("Normal", "Extra", "Extra+"), "Extra") { isVapeMode }
+    private val vapeRandomization by vapeRandomizationValue
+    private val vapeRandomizationIndex
+        get() = when (vapeRandomization) {
+            "Normal" -> 0
+            "Extra" -> 1
+            else -> 2
+        }
+    /** Trigger mode：仅准星指向实体时点击。 */
+    private val vapeTriggerMode by boolean("VapeTriggerMode", false) { isVapeMode }
+    /** Hold to click：需要按住左键才会连点。 */
+    private val vapeHoldToClick by boolean("VapeHoldToClick", true) { isVapeMode }
+    /** Jitter：点击时视角抖动（Vape 的鼠标步抖动，经 GCD 对齐）。 */
+    private val vapeJitter by boolean("VapeJitter", false) { isVapeMode }
 
     // 堆叠点击参数（仅拟真堆叠模式可见，设置名与 Noise3 面板同风格使用中文）
     private val huDriftAmplitude by float("漂移幅度", 0.12f, 0f..0.4f) { isStackMode }
@@ -91,15 +121,24 @@ object AutoClicker : Module("AutoClicker", Category.COMBAT) {
     private val leftStack = StackedClickGenerator()
     private val rightStack = StackedClickGenerator()
 
-    private val hurtTime by int("HurtTime", 10, 0..10) { left }
+    // Vape 点击引擎与后台点击循环（press → hold → release）
+    private val vapeEngine = VapeClickEngine()
+    private val vapeRandom = java.util.Random()
+    @Volatile
+    private var vapeWorkerRunning = false
+    private var vapeWorkerThread: Thread? = null
+    private var vapeActivationWasHeld = false
+    private var vapeActivationStartTime = 0L
+
+    private val hurtTime by int("HurtTime", 10, 0..10) { left && !isVapeMode }
 
     private val right by boolean("Right", true)
     private val left by boolean("Left", true)
-    private val jitter by boolean("Jitter", false) { !isStackMode }
-    private val block by boolean("AutoBlock", false) { left }
+    private val jitter by boolean("Jitter", false) { !isStackMode && !isVapeMode }
+    private val block by boolean("AutoBlock", false) { left && !isVapeMode }
     private val blockDelay by int("BlockDelay", 50, 0..100) { block }
 
-    private val requiresNoInput by boolean("RequiresNoInput", false) { left }
+    private val requiresNoInput by boolean("RequiresNoInput", false) { left && !isVapeMode }
     private val maxAngleDifference by float("MaxAngleDifference", 30f, 10f..180f) { left && requiresNoInput }
     private val range by float("Range", 3f, 0.1f..5f) { left && requiresNoInput }
 
@@ -112,6 +151,12 @@ object AutoClicker : Module("AutoClicker", Category.COMBAT) {
 
     private var lastBlocking = 0L
 
+    /**
+     * Legacy 点击器模拟挡格（BlockHit Manual/Auto）的释放时间戳；
+     * 0 表示当前没有待释放的模拟按下。
+     */
+    private var clickerBlockReleaseTime = 0L
+
     private val shouldAutoClick
         get() = mc.thePlayer.capabilities.isCreativeMode || mc.objectMouseOver?.typeOfHit?.isBlock != true
 
@@ -123,10 +168,104 @@ object AutoClicker : Module("AutoClicker", Category.COMBAT) {
         rightLastSwing = 0L
         leftLastSwing = 0L
         lastBlocking = 0L
+        clickerBlockReleaseTime = 0L
         target = null
         lastSwingAnimationStart = 0L
         leftStack.reset()
         rightStack.reset()
+        // Vape：释放可能被按住的使用物品键，重置引擎状态
+        mc.gameSettings?.let { settings ->
+            settings.keyBindUseItem.pressed = false
+            settings.keyBindUseItem.pressTime = 0
+        }
+        vapeEngine.reset()
+        vapeActivationWasHeld = false
+    }
+
+    override fun onEnable() {
+        startVapeWorker()
+    }
+
+    /** Vape 点击循环线程（ClickerWorker.startOrResume 的等价实现）。 */
+    private fun startVapeWorker() {
+        if (vapeWorkerThread?.isAlive == true) return
+        vapeWorkerRunning = true
+        vapeWorkerThread = thread(start = true, isDaemon = true, name = "AirPlus-VapeClicker") {
+            while (vapeWorkerRunning) {
+                try {
+                    if (state && isVapeMode && mc.thePlayer != null) {
+                        runVapeClickCycle()
+                    } else {
+                        Thread.sleep(50)
+                    }
+                } catch (_: InterruptedException) {
+                    break
+                } catch (_: Exception) {
+                    try {
+                        Thread.sleep(50)
+                    } catch (_: InterruptedException) {
+                        break
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Vape 点击循环（ClickerMod.runClickCycle 忠实移植）：
+     * 激活延迟 50ms → 计算 CPS 延迟 → press → hold → release → release 停留。
+     * 点击落地用 KeyBinding.onTick（单次点击）；模拟挡格时按住使用物品键。
+     */
+    private fun runVapeClickCycle() {
+        val player = mc.thePlayer ?: return
+        if (mc.currentScreen != null || !mc.inGameHasFocus) return
+
+        val engine = vapeEngine
+        val activationHeld = if (vapeHoldToClick) mc.gameSettings.keyBindAttack.isKeyDown else true
+        if (!activationHeld) {
+            vapeActivationWasHeld = false
+            return
+        }
+        if (!vapeActivationWasHeld) {
+            vapeActivationWasHeld = true
+            vapeActivationStartTime = System.currentTimeMillis()
+        }
+        val activationDelayMillis = 50L
+        if (System.currentTimeMillis() - vapeActivationStartTime < activationDelayMillis) return
+
+        val isHighCps = cps.first > 20
+        val clickDelayMillis0 = engine.calculateNextClickDelay(cps.first, cps.last, vapeRandomizationIndex) - 5L
+        val clickDelayMillis = if (!isHighCps && clickDelayMillis0 - 50L <= 0L) 45L else clickDelayMillis0
+        val delayScale = (100.0 - min(clickDelayMillis, 99L) + 45.0) / 100.0
+        val holdBiasPercent = 40.0 * delayScale
+        val releaseFraction = ((30.0 + (vapeRandom.nextInt() % 10)) + holdBiasPercent) / 100.0
+        val holdDurationMillis = (clickDelayMillis * (1.0 - releaseFraction)).toLong()
+        val releaseDurationMillis = (clickDelayMillis * releaseFraction).toLong()
+
+        if (!if (vapeHoldToClick) mc.gameSettings.keyBindAttack.isKeyDown else true) {
+            vapeActivationWasHeld = false
+            return
+        }
+        // Trigger mode：准星未指向实体时不点击（ClickerMod.shouldDeferAttack）
+        if (vapeTriggerMode &&
+            mc.objectMouseOver?.typeOfHit != MovingObjectPosition.MovingObjectType.ENTITY
+        ) {
+            return
+        }
+
+        // press
+        KeyBinding.onTick(mc.gameSettings.keyBindAttack.keyCode)
+        engine.generateJitter()
+        val simulateBlockHit = BlockHit.state && BlockHit.shouldSimulateBlockHitForClicker()
+        if (simulateBlockHit) {
+            mc.gameSettings.keyBindUseItem.pressed = true
+        }
+        Thread.sleep(max(0L, holdDurationMillis))
+        if (simulateBlockHit) {
+            mc.gameSettings.keyBindUseItem.pressed = false
+            mc.gameSettings.keyBindUseItem.pressTime = 0
+        }
+        Thread.sleep(max(0L, releaseDurationMillis))
     }
 
     val onAttack = handler<AttackEvent> { event ->
@@ -138,6 +277,14 @@ object AutoClicker : Module("AutoClicker", Category.COMBAT) {
 
     val onRender3D = handler<Render3DEvent> {
         mc.thePlayer?.let { thePlayer ->
+            if (isVapeMode) {
+                // Vape：每帧把抖动 pending 的整数部分应用到视角（ClickEngine.applyJitterRotation），
+                // 实际点击节奏由后台点击循环负责
+                if (vapeJitter) {
+                    vapeEngine.applyJitterRotation(thePlayer, getFixedAngleDelta())
+                }
+                return@handler
+            }
             val time = System.currentTimeMillis()
             val doubleClick = if (simulateDoubleClicking) RandomUtils.nextInt(-1, 1) else 0
 
@@ -171,7 +318,14 @@ object AutoClicker : Module("AutoClicker", Category.COMBAT) {
     }
 
     val onTick = handler<UpdateEvent> {
+        // Legacy 点击器模拟挡格到期释放（与当前模式无关，防止模式切换后悬挂）
+        releaseClickerBlockIfDue()
         mc.thePlayer?.let { thePlayer ->
+            if (isVapeMode) {
+                // Vape：每 tick 把抖动位移平摊到 pending（ClickEngine.updateJitter）
+                if (vapeJitter) vapeEngine.updateJitter()
+                return@handler
+            }
 
             shouldJitter = mc.objectMouseOver?.typeOfHit?.isBlock != true &&
                     (thePlayer.isSwingInProgress || mc.gameSettings.keyBindAttack.pressTime != 0)
@@ -200,6 +354,21 @@ object AutoClicker : Module("AutoClicker", Category.COMBAT) {
         if (nextBoolean()) thePlayer.fixedSensitivityPitch += nextFloat(-amplitude, amplitude)
     }
 
+    /**
+     * Legacy 点击器模拟挡格的到期释放（Vape Manual releaseTime 同款 50ms）。
+     * 物理右键被按住时不主动释放（GameSettings.isKeyDown 物理态检测，TNTBlock 同款），
+     * 避免打断真人挡格；此时保持 pressed，物理松开时原版会自行复位。
+     */
+    private fun releaseClickerBlockIfDue() {
+        val releaseTime = clickerBlockReleaseTime
+        if (releaseTime == 0L || System.currentTimeMillis() < releaseTime) return
+        clickerBlockReleaseTime = 0L
+        if (!GameSettings.isKeyDown(mc.gameSettings.keyBindUseItem)) {
+            mc.gameSettings.keyBindUseItem.pressed = false
+            mc.gameSettings.keyBindUseItem.pressTime = 0
+        }
+    }
+
     private val entities by EntityLookup<EntityLivingBase> {
         isSelected(it, true) && mc.thePlayer.getDistanceToEntityBox(it) <= range
     }
@@ -220,6 +389,16 @@ object AutoClicker : Module("AutoClicker", Category.COMBAT) {
 
             leftLastSwing = time
             leftDelay = nextLeftClickTime()
+        }
+
+        // Legacy 点击器消费 BlockHit（Vape LeftClicker.shouldSimulateBlockHit 等价：
+        // press attack → press use item → 延时释放）。AutoBlock 设置开启时优先走
+        // block 旧挡格路径，不做 BlockHit 模拟；玩家已在挡格或模拟进行中则跳过按下。
+        if (!block && clickerBlockReleaseTime == 0L && mc.thePlayer?.isUsingItem != true &&
+            BlockHit.state && BlockHit.shouldSimulateBlockHitForClicker()
+        ) {
+            mc.gameSettings.keyBindUseItem.pressed = true
+            clickerBlockReleaseTime = time + CLICKER_BLOCK_HOLD_MILLIS
         }
     }
 
@@ -256,4 +435,7 @@ object AutoClicker : Module("AutoClicker", Category.COMBAT) {
         huDriftAmplitude, huBurstInertia, huBurstChance, huFatigueAmplitude,
         huFatiguePerClick, huFatigueRecovery, huDoubleClickChance, huHesitationChance,
     )
+
+    /** Legacy 点击器模拟挡格的按住时长（Vape Manual 的 releaseTime 同款）。 */
+    private const val CLICKER_BLOCK_HOLD_MILLIS = 50L
 }

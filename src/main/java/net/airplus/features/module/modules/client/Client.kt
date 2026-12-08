@@ -9,6 +9,7 @@ import net.airplus.features.module.Category
 import net.airplus.features.module.Module
 import net.airplus.ui.font.AWTFontRenderer
 import net.airplus.ui.font.Fonts
+import net.airplus.utils.render.RainGlassShader
 import java.awt.Color
 
 /**
@@ -27,9 +28,9 @@ object Client : Module("Client", Category.CLIENT, canBeEnabled = false) {
     // HudBlur 把预模糊纹理按各组件的遮罩形状裁剪贴回对应位置。
     private val blurModeValue = choices(
         "BlurMode",
-        arrayOf("None", "Kawase", "Dual", "Better", "Rise"),
+        arrayOf("None", "Kawase", "Dual", "Better", "Rise", "Rain"),
         "Better"
-    )
+    ).onChanged { value -> if (value == "Rain") RainGlassShader.reset() }
 
     // 模糊强度（int 滑条），internal 供个别风格 GUI 直接绑定
     internal val blurStrengthValue = int("BlurStrength", 10, 1..50)
@@ -95,6 +96,32 @@ object Client : Module("Client", Category.CLIENT, canBeEnabled = false) {
     /** Rise Bloom 采样间距压缩系数 */
     val blurGlowCompression: Float
         get() = blurGlowCompressionValue.get()
+
+    // ===== Rain 模糊专用参数（迁移自 NeoRaven RainGlassModule） =====
+    // 仅 BlurMode = Rain 时显示/生效；影响 HUD 模糊与 ClickGUI 玻璃面板的雨滴合成。
+    private val rainMistValue = float("RainMist", 0.45f, 0f..1f) { blurModeValue.get() == "Rain" }
+    private val rainDensityValue = float("RainDensity", 0.85f, 0.2f..2.5f) { blurModeValue.get() == "Rain" }
+    private val rainFlowDelayValue = float("RainFlowDelay", 1.2f, 0f..5f, "s") { blurModeValue.get() == "Rain" }
+    private val rainAmountValue = float("RainAmount", 0.75f, 0.1f..1.5f) { blurModeValue.get() == "Rain" }
+    private val rainSpeedValue = float("RainSpeed", 1f, 0.2f..3f) { blurModeValue.get() == "Rain" }
+    private val rainDropScaleValue = float("RainDropScale", 1.1f, 0.5f..2.5f) { blurModeValue.get() == "Rain" }
+    private val rainRefractionValue = float("RainRefraction", 1.1f, 0f..2.5f) { blurModeValue.get() == "Rain" }
+    private val rainTrailsValue = float("RainTrails", 0.85f, 0f..1f) { blurModeValue.get() == "Rain" }
+    private val rainStaticDropsValue = boolean("RainStaticDrops", true) { blurModeValue.get() == "Rain" }
+
+    /** RainGlassShader 使用的参数快照。 */
+    val rainParams: RainGlassShader.Params
+        get() = RainGlassShader.Params(
+            mist = rainMistValue.get(),
+            density = rainDensityValue.get(),
+            delay = rainFlowDelayValue.get(),
+            amount = rainAmountValue.get(),
+            speed = rainSpeedValue.get(),
+            scale = rainDropScaleValue.get(),
+            refraction = rainRefractionValue.get(),
+            trails = rainTrailsValue.get(),
+            staticDrops = rainStaticDropsValue.get(),
+        )
 
     // 主字体：自动获取注册表全部非图标字体（不含 Minecraft 原版字体与 Semibold 别名族）
     private val mainFontValue = choices("MainFont", Fonts.mainFontCandidates(), "Neuton Bold")

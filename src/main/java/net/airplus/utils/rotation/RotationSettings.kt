@@ -16,13 +16,17 @@ import kotlin.math.abs
 // TODO: refactor them all
 
 class AlwaysRotationSettings(owner: Module, generalApply: () -> Boolean = { true }) :
-    RotationSettings(owner, generalApply) {
+    RotationSettings(owner, generalApply = generalApply) {
     override val rotationsValue = super.rotationsValue.apply { excludeWithState(true) }
     override val rotationsActive: Boolean = true
 }
 
 @Suppress("MemberVisibilityCanBePrivate")
-open class RotationSettings(owner: Module, generalApply: () -> Boolean = { true }) : Configurable("RotationSettings") {
+open class RotationSettings(
+    owner: Module,
+    applyServerSideDefault: Boolean = true,
+    generalApply: () -> Boolean = { true },
+) : Configurable("RotationSettings") {
 
     /**
      * 转头模式提供者（模块注入）：Legacy = 原有速度限幅管线；Simple = 最近点瞄准 + 固定速度；
@@ -38,6 +42,13 @@ open class RotationSettings(owner: Module, generalApply: () -> Boolean = { true 
     var noise3Context: Noise3Context? = null
 
     /**
+     * Vape 旋转上下文（模块每 tick 组装：瞄准角 + PID/Kiss 状态）。
+     * RotationMode = Vape（Vape PID 引擎）/ Kiss（KissClient Linear 引擎）时由
+     * performAngleChange 消费；目标丢失 / 模块关闭时由模块清空。
+     */
+    var vapeContext: net.airplus.utils.rotation.vape.VapeRotationContext? = null
+
+    /**
      * 重置视角时的俯仰角锁定（模块注入，如 Telly 低头）：
      * 非 null 时回归视角阶段仅 Yaw 回归真实视角，Pitch 恒定为该值（正数即向下）。
      */
@@ -47,7 +58,7 @@ open class RotationSettings(owner: Module, generalApply: () -> Boolean = { true 
         get() = modeProvider?.invoke() ?: "Legacy"
 
     open val rotationsValue = boolean("Rotations", true) { aimMode != "Simple" && generalApply() }
-    open val applyServerSideValue = boolean("ApplyServerSide", true) { rotationsActive && generalApply() }
+    open val applyServerSideValue = boolean("ApplyServerSide", applyServerSideDefault) { rotationsActive && generalApply() }
     open val simulateShortStopValue = boolean("SimulateShortStop", false) { rotationsActive && aimMode != "Simple" && generalApply() }
     open val rotationDiffBuildUpToStopValue = float("RotationDiffBuildUpToStop", 180f, 50f..720f) { simulateShortStop }
     open val maxThresholdAttemptsToStopValue = int("MaxThresholdAttemptsToStop", 1, 0..5) { simulateShortStop }
@@ -86,7 +97,7 @@ open class RotationSettings(owner: Module, generalApply: () -> Boolean = { true 
     val rotations: Boolean
         get() = aimMode == "Simple" || rotationsValue.isActive()
 
-    val applyServerSide: Boolean
+    open val applyServerSide: Boolean
         get() = applyServerSideValue.isActive()
     val simulateShortStop by simulateShortStopValue
     val rotationDiffBuildUpToStop by rotationDiffBuildUpToStopValue
@@ -159,7 +170,7 @@ open class RotationSettings(owner: Module, generalApply: () -> Boolean = { true 
 
 class RotationSettingsWithRotationModes(
     owner: Module, listValue: ListValue, generalApply: () -> Boolean = { true },
-) : RotationSettings(owner, generalApply) {
+) : RotationSettings(owner, generalApply = generalApply) {
 
     override val rotationsValue = super.rotationsValue.apply { excludeWithState() }
 

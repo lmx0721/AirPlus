@@ -273,6 +273,15 @@ public abstract class MixinRendererLivingEntity extends MixinRender {
         FreeLook.INSTANCE.useModifiedRotation();
     }
 
+    /**
+     * FaceESP：在玩家面部绘制跟随其视角旋转的图片/GIF 覆盖。
+     * TAIL 时矩阵已回到实体渲染坐标系（x/y/z 为相机相对坐标，y = 脚底）。
+     */
+    @Inject(method = "doRender(Lnet/minecraft/entity/EntityLivingBase;DDDFF)V", at = @At(value = "TAIL"))
+    private <T extends EntityLivingBase> void injectFaceESP(T entity, double x, double y, double z, float entityYaw, float partialTicks, CallbackInfo ci) {
+        FaceESP.INSTANCE.renderFace(entity, x, y, z, partialTicks);
+    }
+
     @Inject(method = "doRender(Lnet/minecraft/entity/EntityLivingBase;DDDFF)V", at = @At("HEAD"), cancellable = true)
     private <T extends EntityLivingBase> void injectMoBendsRender(T entity, double x, double y, double z, float entityYaw, float partialTicks, CallbackInfo ci) {
         @SuppressWarnings("unchecked")

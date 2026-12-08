@@ -45,6 +45,7 @@ import net.minecraft.client.renderer.GlStateManager
 import net.minecraft.client.renderer.GlStateManager.resetColor
 import org.lwjgl.opengl.GL11
 import java.awt.Color
+import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.pow
 
@@ -59,7 +60,7 @@ class Arraylist(
     side: Side = Side(Horizontal.RIGHT, Vertical.UP),
 ) : Element("Arraylist", x, y, scale, side) {
 
-    private val style by choices("Style", arrayOf("LB", "Grouped", "Flow", "HotKey", "BM", "Flux"), "LB")
+    private val style by choices("Style", arrayOf("LB", "Grouped", "Flow", "HotKey", "BM", "Flux", "Rise"), "LB")
 
     // Grouped / Flow / HotKey 卡片样式（移植自 MoonLight）的专属设置
     private val cardAlpha by float("Background-Alpha", 0.6F, 0F..1F) { style != "LB" }
@@ -191,6 +192,20 @@ class Arraylist(
     private val fluxSmoothFont by boolean("Flux-Smooth-Font", true) { style == "Flux" }
     private val fluxHideRender by boolean("Flux-HideRender", false) { style == "Flux" }
 
+    // ===== Rise 样式（忠实迁移 Rise 6.9.5 Interface + ModernInterface 的 ArrayList）专属设置 =====
+    // 选项与默认值逐一对齐 Rise 6.9.5：Suffix/Sidebar/Drop Shadow 默认开，
+    // 颜色模式默认 Fade（Static/Fade/Breathe），背景默认 Normal（Off/Normal），
+    // Lowercase / Remove Spaces 默认关。
+    private val riseSuffix by boolean("Rise-Suffix", true) { style == "Rise" }
+    private val riseLowercase by boolean("Rise-Lowercase", false) { style == "Rise" }
+    private val riseRemoveSpaces by boolean("Rise-RemoveSpaces", false) { style == "Rise" }
+    private val riseSidebar by boolean("Rise-Sidebar", true) { style == "Rise" }
+    private val riseDropShadow by boolean("Rise-DropShadow", true) { style == "Rise" }
+    // Rise ModernArrayListColorModeValue：Static / Fade / Breathe，默认 Fade
+    private val riseColorMode by choices("Rise-Color", arrayOf("Static", "Fade", "Breathe"), "Fade") { style == "Rise" }
+    // Rise BackGroundModeValue：Off / Normal，默认 Normal
+    private val riseBackground by choices("Rise-Background", arrayOf("Off", "Normal"), "Normal") { style == "Rise" }
+
     companion object : Configurable("StandaloneArraylist") {
         val spacedModulesValue = boolean("SpacedModules", false)
     }
@@ -289,6 +304,7 @@ class Arraylist(
         "HotKey" -> drawHotKey()
         "BM" -> drawBM()
         "Flux" -> drawFlux()
+        "Rise" -> drawRise()
         else -> drawLB()
     }
 
@@ -1441,6 +1457,10 @@ class Arraylist(
                 it.state && !it.isHidden && !(fluxHideRender && it.category == Category.RENDER)
             }.sortedBy { -font.getStringWidth(it.name + fluxTagOf(it)) }
 
+            "Rise" -> moduleManager.filter {
+                it.state && !it.isHidden && !(hideRender && it.category == Category.RENDER)
+            }
+
             else -> moduleManager.filter { isCardVisible(it) }
         }
     }
@@ -1642,6 +1662,202 @@ class Arraylist(
 
             val widest = laidOut.maxOf { it.rowWidth + 1F }
             result = Border(-widest, 0F, 0F, posY)
+        }
+        return result
+    }
+
+    // ===== Rise 样式（忠实迁移 Rise 6.9.5 Interface + ModernInterface 的 ArrayList）=====
+
+    /**
+     * 每模块动画状态（Rise ArrayListEntry）：x/y 为元素局部坐标（元素右缘为 x=0），
+     * animationTime 为 Rise 的 0..10 动画时钟。新行初始位置 (5000, 0)（自右缘外滑入）。
+     */
+    private class RiseEntry(var x: Double, var y: Double, var animationTime: Float)
+
+    private val riseEntries = HashMap<Module, RiseEntry>()
+
+    private fun riseTagOf(module: Module): String {
+        if (!riseSuffix) return ""
+        return module.tag?.replace(Regex("§."), "")?.trim() ?: ""
+    }
+
+    /** Rise displayName/displayTag 的 Lowercase / Remove Spaces 变换（默认都关）。 */
+    private fun riseTransformText(text: String): String {
+        var s = if (riseLowercase) text.lowercase() else text
+        if (riseRemoveSpaces) s = s.replace(" ", "")
+        return s
+    }
+
+    /** Rise Themes.getBlendFactor(pos)：sin(now/600 + x*0.005 + y*0.06) * 0.5 + 0.5 */
+    private fun riseBlendFactor(y: Double): Double =
+        Math.sin(System.currentTimeMillis() / 600.0 + y * 0.06) * 0.5 + 0.5
+
+    /** Rise ColorUtil.a(a, b, factor)：按 factor 线性插值（factor 权重落在 a 上）。 */
+    private fun riseBlend(a: Color, b: Color, factor: Double): Int {
+        val inv = 1.0 - factor
+        val r = (a.red * factor + b.red * inv).toInt().coerceIn(0, 255)
+        val g = (a.green * factor + b.green * inv).toInt().coerceIn(0, 255)
+        val bl = (a.blue * factor + b.blue * inv).toInt().coerceIn(0, 255)
+        return 0xFF000000.toInt() or (r shl 16) or (g shl 8) or bl
+    }
+
+    /**
+     * Rise ModernArrayListColorModeValue：Static / Fade / Breathe（默认 Fade）。
+     * Rise 的颜色来自主题 rA/rB（渐变两端），这里映射到当前 AirPlus 主题渐变两端：
+     * Static = rA；Fade = getAccentColor(行 y)（按行 y 采样 blendFactor，形成纵向渐变 +
+     * 时间呼吸）；Breathe = blend(rA, rB, blendFactor(0,0))（整列同色呼吸）。
+     */
+    private fun riseColorAt(y: Double): Int {
+        val (primary, secondary) =
+            ClientThemesUtils.getThemeColorPair(ClientThemesUtils.ClientColorMode)
+        return when (riseColorMode) {
+            "Static" -> primary.rgb or 0xFF000000.toInt()
+            "Breathe" -> riseBlend(primary, secondary, riseBlendFactor(0.0))
+            else -> riseBlend(primary, secondary, riseBlendFactor(y)) // Fade
+        }
+    }
+
+    private fun drawRise(): Border? {
+        var result: Border? = null
+        assumeNonVolatile {
+            resetColor()
+
+            val fontRenderer: FontRenderer = font
+            val isMinecraftFont = fontRenderer !is GameFontRenderer && fontRenderer !is AWTFontRenderer
+            val fontHeight = when (fontRenderer) {
+                is GameFontRenderer -> fontRenderer.height
+                is AWTFontRenderer -> fontRenderer.height
+                else -> fontRenderer.FONT_HEIGHT
+            }.toFloat()
+
+            // Rise Interface.n(font.height() + (mc 字体 ? 2 : 0))：行距 = 字高（原版字体 +2）
+            val moduleSpacing = fontHeight + (if (isMinecraftFont) 2F else 0F)
+            // Rise 固定 #CCCCCC 灰 tag；背景条 padding：mc 字体 3.5 / 自定义字体 2
+            val tagColor = -3355444
+            val bgPadding = if (isMinecraftFont) 3.5F else 2F
+            val dt = RenderUtils.deltaTime.toFloat().coerceAtLeast(0F)
+            val lerpF = 0.015 * dt // Rise MathUtil.m(x, target, 0.015 * elapsedMs)
+
+            // ---- Rise createArrayList：候选模块按 name+tag 宽度降序 ----
+            // 已禁用的模块同样保留在列表里（做滑出动画），但不占据槽位
+            data class RiseItem(
+                val module: Module, val name: String, val tag: String,
+                val nameWidth: Float, val tagWidth: Float,
+            )
+            val items = moduleManager.filter {
+                !it.isHidden && !(hideRender && it.category == Category.RENDER)
+            }.map { m ->
+                val name = riseTransformText(m.name)
+                val tag = riseTransformText(riseTagOf(m))
+                val nameWidth = fontRenderer.getStringWidth(name).toFloat()
+                val tagWidth = if (tag.isEmpty()) 0F else fontRenderer.getStringWidth(tag).toFloat() + 3F
+                RiseItem(m, name, tag, nameWidth, tagWidth)
+            }.sortedByDescending { it.nameWidth + it.tagWidth }
+
+            // ---- Interface.onRender2D：动画时间推进（Modern：dt/100，clamp 0..10）----
+            for (item in items) {
+                if (item.module.state) {
+                    val entry = riseEntries.getOrPut(item.module) { RiseEntry(5000.0, 0.0, 0f) }
+                    entry.animationTime = (entry.animationTime + dt / 100F).coerceIn(0F, 10F)
+                } else {
+                    val entry = riseEntries[item.module] ?: continue
+                    entry.animationTime = (entry.animationTime - dt / 100F).coerceIn(0F, 10F)
+                }
+            }
+
+            // ---- Interface.onRender2D：槽位目标 + MathUtil.m 插值 ----
+            // target = (右缘 - 行宽 - edgeOffset(10), cursor + edgeOffset(10))；
+            // 禁用且动画未满格的行目标飞出右缘（f1 + 行宽 - edgeOffset），不推进 cursor；
+            // |dx|、|dy| 都 <= 0.5 且动画到顶/到底时吸附，否则 0.015*dt 指数逼近
+            var cursorY = 0.0
+            for (item in items) {
+                val entry = riseEntries[item.module] ?: continue
+                if (entry.animationTime == 0F) continue
+                val isExitRow = !item.module.state && entry.animationTime < 10F
+                val totalWidth = (item.nameWidth + item.tagWidth).toDouble()
+                val targetX = (if (isExitRow) totalWidth else -totalWidth) - 10.0
+                val targetY = cursorY + 10.0
+                if (!isExitRow) cursorY += moduleSpacing
+
+                if (abs(entry.x - targetX) <= 0.5 && abs(entry.y - targetY) <= 0.5 &&
+                    (entry.animationTime == 0F || entry.animationTime == 10F)
+                ) {
+                    entry.x = targetX
+                    entry.y = targetY
+                } else {
+                    entry.x += (targetX - entry.x) * lerpF
+                    entry.y += (targetY - entry.y) * lerpF
+                }
+            }
+
+            val drawable = items.mapNotNull { item ->
+                riseEntries[item.module]?.takeIf { it.animationTime != 0F }?.let { item to it }
+            }
+            if (drawable.isEmpty()) {
+                if (mc.currentScreen is GuiHudDesigner) result = emptyCardBorder()
+                return@assumeNonVolatile
+            }
+
+            // ---- ModernInterface 绘制：背景(Normal: 模糊 + 黑 150 alpha 条) → 文字 → 侧边条 ----
+            if (riseBackground == "Normal") {
+                // Rise 的 Normal 背景先按行集合并集 AABB 拍一次屏幕模糊（AirPlus 用 HudBlur
+                // 等价实现，遮罩逐行画矩形），再逐行画黑色半透明背景条
+                var minX = Float.MAX_VALUE
+                var minY = Float.MAX_VALUE
+                var maxX = -Float.MAX_VALUE
+                var maxY = -Float.MAX_VALUE
+                val bgRects = drawable.map { (item, entry) ->
+                    val x1 = (entry.x - bgPadding).toFloat()
+                    val y1 = (entry.y - 3.0).toFloat()
+                    val x2 = (entry.x + item.nameWidth + item.tagWidth + 3.0 + bgPadding).toFloat()
+                    val y2 = (entry.y - 3.0 + moduleSpacing).toFloat()
+                    minX = minOf(minX, x1)
+                    minY = minOf(minY, y1)
+                    maxX = maxOf(maxX, x2)
+                    maxY = maxOf(maxY, y2)
+                    floatArrayOf(x1, y1, x2, y2)
+                }
+                HudBlur.blur(
+                    (scale * (minX + renderX)).toFloat(), (scale * (minY + renderY)).toFloat(),
+                    (scale * (maxX + renderX)).toFloat(), (scale * (maxY + renderY)).toFloat()
+                ) {
+                    bgRects.forEach { drawRect(it[0], it[1], it[2], it[3], -1) }
+                }
+
+                val bgColor = Color(0, 0, 0, 150) // Rise rK()：Shaders 关时的黑 150 alpha
+                for ((item, entry) in drawable) {
+                    val ex = entry.x.toFloat()
+                    val ey = entry.y.toFloat()
+                    drawRect(
+                        ex - bgPadding, ey - 3F,
+                        ex + item.nameWidth + item.tagWidth + 3F + bgPadding, ey - 3F + moduleSpacing,
+                        bgColor.rgb
+                    )
+                }
+            }
+
+            var bottom = 0F
+            for ((item, entry) in drawable) {
+                val ex = entry.x.toFloat()
+                val ey = entry.y.toFloat()
+                val color = riseColorAt(entry.y)
+
+                // Rise drawEntry：文字画在 (x, y - 0.5)；tag 固定 #CCCCCC 灰，间距 3px
+                fontRenderer.drawString(item.name, ex, ey - 0.5F, color, riseDropShadow)
+                if (item.tag.isNotEmpty()) {
+                    fontRenderer.drawString(item.tag, ex + item.nameWidth + 3F, ey - 0.5F, tagColor, riseDropShadow)
+                }
+
+                // Rise 侧边条：文字右缘 +2 处的 2x9 圆角条（r=1），全行同一 x（右缘 -8）
+                if (riseSidebar) {
+                    val barX = ex + item.nameWidth + item.tagWidth + 2F
+                    drawRoundedRect(barX, ey - 1.5F, barX + 2F, ey + 7.5F, color, 1F)
+                }
+
+                bottom = maxOf(bottom, ey + moduleSpacing)
+            }
+
+            result = Border(drawable.minOf { it.second.x.toFloat() - bgPadding }, 0F, 0F, bottom)
         }
         return result
     }

@@ -12,6 +12,7 @@ import net.airplus.features.module.modules.render.Animations;
 import net.airplus.features.module.modules.render.AntiBlind;
 import net.airplus.features.module.modules.render.NoSwing;
 import net.airplus.features.module.modules.render.SilentHotbarModule;
+import net.airplus.features.module.modules.render.WeaponModel;
 import net.airplus.utils.inventory.SilentHotbar;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.entity.AbstractClientPlayer;
@@ -89,6 +90,8 @@ public abstract class MixinItemRenderer {
      */
     @Overwrite
     public void renderItemInFirstPerson(float partialTicks) {
+        if (airplus$renderWeaponModel(partialTicks)) return;
+
         final KillAura killAura = KillAura.INSTANCE;
         final NoSlow noSlow = NoSlow.INSTANCE;
         final Animations animations = Animations.INSTANCE;
@@ -115,6 +118,36 @@ public abstract class MixinItemRenderer {
 
         disableRescaleNormal();
         RenderHelper.disableStandardItemLighting();
+    }
+
+    /**
+     * Weapon model first-person pass (mirrors NeoRaven's hand renderer state setup):
+     * applies the vanilla view/light rotations, then draws the animated weapon model.
+     */
+    private boolean airplus$renderWeaponModel(float partialTicks) {
+        final EntityPlayerSP player = mc.thePlayer;
+        final WeaponModel module = WeaponModel.INSTANCE;
+        if (player == null || !module.canRenderFirstPerson(player)) return false;
+
+        final float pitch = player.prevRotationPitch + (player.rotationPitch - player.prevRotationPitch) * partialTicks;
+        final float yaw = player.prevRotationYaw + (player.rotationYaw - player.prevRotationYaw) * partialTicks;
+        // 用矩阵作用域包住视图/光照变换：若 renderFirstPerson 返回 false（例如
+        // 姿态求值失败），状态可完整回滚，随后走原版手部渲染，避免变换叠加。
+        pushMatrix();
+        try {
+            rotateArroundXAndY(pitch, yaw);
+            setLightMapFromPlayer(player);
+            rotateWithPlayerRotations(player, partialTicks);
+            enableRescaleNormal();
+            try {
+                return module.renderFirstPerson(player, partialTicks);
+            } finally {
+                disableRescaleNormal();
+                RenderHelper.disableStandardItemLighting();
+            }
+        } finally {
+            popMatrix();
+        }
     }
 
     /**

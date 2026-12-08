@@ -91,6 +91,14 @@ object TPAura : Module("TPAura", Category.COMBAT) {
     override val tag: String
         get() = "${_targetsCount.size}"
 
+    /** 当前攻击队列首个目标（供 Target2 HUD 显示） */
+    val currentTarget: EntityLivingBase?
+        get() = _targetsCount.firstOrNull()
+
+    /** 当前目标列表快照（供 Target2 多目标 HUD 显示） */
+    val targets: List<EntityLivingBase>
+        get() = _targetsCount.toList()
+
     fun removeUseless(positions: List<Vec3>, final: Vec3): List<Vec3> {
         val result = mutableListOf<Vec3>()
         for (pos in positions) {

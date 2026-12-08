@@ -48,6 +48,19 @@ public final class GlassBlur {
     }
 
     /**
+     * Backdrop texture used by every glass surface: honours the global BlurMode, so
+     * {@code Rain} swaps in the rain-composited texture (see RainGlassShader).
+     *
+     * @param strength 0 (barely blurred) .. 1 (full blur)
+     */
+    public static int backdrop(float strength) {
+        if ("Rain".equals(net.airplus.features.module.modules.client.Client.INSTANCE.getBlurMode())) {
+            return net.airplus.utils.render.RainGlassShader.INSTANCE.texture(strength);
+        }
+        return texture(strength);
+    }
+
+    /**
      * Render the full-strength blur now, from whatever is on screen at this moment, so surfaces
      * drawn later this frame all sample the same clean scene instead of whatever had been drawn
      * by the time the first of them asked. Call right after {@link #invalidate()}.

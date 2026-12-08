@@ -12,6 +12,7 @@ import net.airplus.features.module.modules.render.SilentHotbarModule;
 import net.airplus.utils.inventory.SilentHotbar;
 import net.minecraft.block.Block;
 import net.minecraft.client.entity.EntityPlayerSP;
+import net.minecraft.client.entity.AbstractClientPlayer;
 import net.minecraft.client.model.ModelBiped;
 import net.minecraft.client.renderer.block.model.ItemCameraTransforms;
 import net.minecraft.client.renderer.entity.RendererLivingEntity;
@@ -50,6 +51,13 @@ public class MixinLayerHeldItem {
     public void doRenderLayer(EntityLivingBase entity, float p_177141_2_, float p_177141_3_, float partialTicks, float p_177141_5_, float p_177141_6_, float p_177141_7_, float scale) {
         // ModelChanger：Pig 模式下隐藏手持物品（猪拿不了东西）
         if (ModelChanger.INSTANCE.hideHeldItem(entity)) {
+            return;
+        }
+
+        // WeaponModel：第三人称武器模型替换原版手持物品渲染
+        if (entity instanceof AbstractClientPlayer && livingEntityRenderer.getMainModel() instanceof ModelBiped
+                && net.airplus.features.module.modules.render.WeaponModel.INSTANCE.renderThirdPerson(
+                        (ModelBiped) livingEntityRenderer.getMainModel(), (AbstractClientPlayer) entity, partialTicks)) {
             return;
         }
 

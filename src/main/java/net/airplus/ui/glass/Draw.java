@@ -481,7 +481,7 @@ public final class Draw {
 
     /** The blurred screen behind the rectangle. @return false when blur is unavailable */
     public static boolean blurred(float x, float y, float w, float h, float r, float opacity) {
-        int texture = GlassBlur.texture(blurStrength);
+        int texture = GlassBlur.backdrop(blurStrength);
         if (texture == -1 || !GlassShaders.shape().ok) return false;
         int color = ((int) (clamp01(opacity) * 255) << 24) | 0xffffff;
         shape(x, y, w, h, r, r, r, r, 0, 0, color, color, 0, 0, 0, 0, 0, 0, 0, texture, false);
@@ -490,7 +490,7 @@ public final class Draw {
 
     /** Blurred screen with per-corner radii: top-left, top-right, bottom-right, bottom-left. */
     public static boolean blurred(float x, float y, float w, float h, float tl, float tr, float br, float bl, float opacity) {
-        int texture = GlassBlur.texture(blurStrength);
+        int texture = GlassBlur.backdrop(blurStrength);
         if (texture == -1 || !GlassShaders.shape().ok) return false;
         int color = ((int) (clamp01(opacity) * 255) << 24) | 0xffffff;
         shape(x, y, w, h, tl, tr, br, bl, 0, 0, color, color, 0, 0, 0, 0, 0, 0, 0, texture, false);
@@ -680,7 +680,7 @@ public final class Draw {
         if (w <= 0 || h <= 0) return false;
         GlassShaders.Program program = GlassShaders.glass();
         if (!program.ok) return false;
-        int texture = GlassBlur.texture(blurStrength);
+        int texture = GlassBlur.backdrop(blurStrength);
         if (texture == -1) return false;
         if (alpha <= 0.003f) return true;
         float hw = w / 2, hh = h / 2, limit = Math.min(hw, hh);

@@ -21,6 +21,7 @@ import net.airplus.features.module.modules.render.*
 import net.airplus.features.module.modules.world.*
 import net.airplus.features.module.modules.world.Timer
 import net.airplus.features.module.modules.world.scaffolds.Scaffold
+import net.airplus.features.module.modules.world.scaffolds.legitscaffold.LegitScaffold
 import net.airplus.utils.client.ClientUtils.LOGGER
 import java.util.*
 
@@ -82,7 +83,9 @@ object ModuleManager : Listenable, Collection<Module> by MODULE_REGISTRY {
             Blink,
             BlockESP,
             BlockHit,
+            BlockNotify,
             BlockOverlay,
+            BreakProgress,
             PointerESP,
             ProjectileAimbot,
             Breadcrumbs,
@@ -95,6 +98,7 @@ object ModuleManager : Listenable, Collection<Module> by MODULE_REGISTRY {
             Client,
             ClientFixes,
             Clip,
+            Clutch,
             ColorMixer,
             ComponentOnHover,
             ConsoleSpammer,
@@ -116,6 +120,7 @@ object ModuleManager : Listenable, Collection<Module> by MODULE_REGISTRY {
             FastStairs,
             FastUse,
             FlagCheck,
+            FaceESP,
             Fly,
             FollowTargetHud,
             ForceUnicodeChat,
@@ -186,7 +191,9 @@ object ModuleManager : Listenable, Collection<Module> by MODULE_REGISTRY {
             Plugins,
             PortalMenu,
             Projectiles,
+            ProjectileFX,
             ProphuntESP,
+            RainDrops,
             RawInput,
             Reach,
             Refill,
@@ -196,6 +203,7 @@ object ModuleManager : Listenable, Collection<Module> by MODULE_REGISTRY {
             RotationRecorder,
             SafeWalk,
             Scaffold,
+            LegitScaffold,
             ServerCrasher,
             Sky,
             Sneak,
@@ -226,6 +234,7 @@ object ModuleManager : Listenable, Collection<Module> by MODULE_REGISTRY {
             TrueSight,
             Velocity,
             WallClimb,
+            WeaponModel,
             XRay,
             Zoot,
             KeepSprint,

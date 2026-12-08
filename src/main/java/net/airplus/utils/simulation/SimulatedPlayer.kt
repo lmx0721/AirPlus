@@ -1287,4 +1287,85 @@ class SimulatedPlayer(
         return !capabilities.isFlying
     }
 
+    // ==================== Clutch（Vape 移植）模拟快照 ====================
+    // 嵌套模拟（落点预测 / 离地检测）需要从同一模拟状态分叉继续推演，而构造器
+    // 字段大多为 private，外部无法复制；因此在类内提供完整快照能力。
+    // 纯新增方法，不改变既有模拟路径的行为。
+
+    inner class Snapshot(
+        val box: AxisAlignedBB,
+        val moveForward: Float,
+        val moveStrafing: Float,
+        val isJumping: Boolean,
+        val jumpTicks: Int,
+        val motionZ: Double,
+        val motionY: Double,
+        val motionX: Double,
+        val inWater: Boolean,
+        val onGround: Boolean,
+        val isAirBorne: Boolean,
+        val rotationYaw: Float,
+        val posX: Double,
+        val posY: Double,
+        val posZ: Double,
+        val flying: Boolean,
+        val jumpMovementFactor: Float,
+        val isCollidedHorizontally: Boolean,
+        val isCollidedVertically: Boolean,
+        val isOutsideBorder: Boolean,
+        val fallDistance: Float,
+        val isCollided: Boolean,
+        val fire: Int,
+        val distanceWalkedModified: Float,
+        val distanceWalkedOnStepModified: Float,
+        val nextStepDistance: Int,
+        val isInWeb: Boolean,
+        val noClip: Boolean,
+        val isSprinting: Boolean,
+    )
+
+    fun snapshot() = Snapshot(
+        box,
+        moveForward, moveStrafing, isJumping, jumpTicks,
+        motionZ, motionY, motionX, inWater, onGround, isAirBorne,
+        rotationYaw, posX, posY, posZ,
+        capabilities.isFlying, jumpMovementFactor,
+        isCollidedHorizontally, isCollidedVertically, isOutsideBorder,
+        fallDistance, isCollided, fire,
+        distanceWalkedModified, distanceWalkedOnStepModified, nextStepDistance,
+        isInWeb, noClip, isSprinting,
+    )
+
+    fun restore(s: Snapshot) {
+        this.box = s.box
+        this.moveForward = s.moveForward
+        this.moveStrafing = s.moveStrafing
+        this.isJumping = s.isJumping
+        this.jumpTicks = s.jumpTicks
+        this.motionZ = s.motionZ
+        this.motionY = s.motionY
+        this.motionX = s.motionX
+        this.inWater = s.inWater
+        this.onGround = s.onGround
+        this.isAirBorne = s.isAirBorne
+        this.rotationYaw = s.rotationYaw
+        this.posX = s.posX
+        this.posY = s.posY
+        this.posZ = s.posZ
+        this.capabilities.isFlying = s.flying
+        this.jumpMovementFactor = s.jumpMovementFactor
+        this.isCollidedHorizontally = s.isCollidedHorizontally
+        this.isCollidedVertically = s.isCollidedVertically
+        this.isOutsideBorder = s.isOutsideBorder
+        this.fallDistance = s.fallDistance
+        this.isCollided = s.isCollided
+        this.fire = s.fire
+        this.distanceWalkedModified = s.distanceWalkedModified
+        this.distanceWalkedOnStepModified = s.distanceWalkedOnStepModified
+        this.nextStepDistance = s.nextStepDistance
+        this.isInWeb = s.isInWeb
+        this.noClip = s.noClip
+        this.isSprinting = s.isSprinting
+    }
+
 }
