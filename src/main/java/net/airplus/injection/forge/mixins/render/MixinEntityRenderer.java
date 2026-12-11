@@ -73,6 +73,20 @@ public abstract class MixinEntityRenderer {
     @Shadow
     private float thirdPersonDistanceTemp;
 
+    // ShowServerRotation：相机矩阵构建期间的临时视角替换值（作用域结束时还原）
+    @Unique
+    private int airplus$serverCameraDepth;
+    @Unique
+    private boolean airplus$serverCameraSaved;
+    @Unique
+    private float airplus$serverCameraYaw;
+    @Unique
+    private float airplus$serverCameraPitch;
+    @Unique
+    private float airplus$serverCameraPrevYaw;
+    @Unique
+    private float airplus$serverCameraPrevPitch;
+
     // @Final marks the target field as final; the Java declaration must not be final, otherwise
     // javac rejects the mixin class (blank final field in the implicit default constructor).
     @Final
@@ -264,6 +278,96 @@ public abstract class MixinEntityRenderer {
         if (Camera.INSTANCE.handleEvents()) {
             Camera.INSTANCE.updateViewTransition();
         }
+    }
+
+    /**
+     * ShowServerRotation：只在相机矩阵构建（setupCameraTransform / renderHand）期间把玩家视角
+     * 与上一帧视角临时替换为插值后的服务端（静默）旋转，作用域结束时立即还原 —— 交互、
+     * 移动输入与 tick 逻辑仍然使用玩家真实视角。depth 处理 setupCameraTransform 在
+     * renderHand 内部的嵌套调用，保证只在最外层保存/恢复一次。
+     */
+    @Inject(method = "setupCameraTransform", at = @At("HEAD"))
+    private void airplus$applyServerCamera(float partialTicks, int pass, CallbackInfo ci) {
+        airplus$pushServerCamera(partialTicks);
+    }
+
+    @Inject(method = "setupCameraTransform", at = @At("RETURN"))
+    private void airplus$restoreServerCamera(float partialTicks, int pass, CallbackInfo ci) {
+        airplus$popServerCamera();
+    }
+
+    @Inject(method = "renderHand", at = @At("HEAD"))
+    private void airplus$applyHandServerCamera(float partialTicks, int pass, CallbackInfo ci) {
+        airplus$pushServerCamera(partialTicks);
+    }
+
+    @Inject(method = "renderHand", at = @At("RETURN"))
+    private void airplus$restoreHandServerCamera(float partialTicks, int pass, CallbackInfo ci) {
+        airplus$popServerCamera();
+    }
+
+    @Unique
+    private void airplus$pushServerCamera(float partialTicks) {
+        if (airplus$serverCameraDepth++ > 0) {
+            return;
+        }
+
+        final Rotation rotation = RotationUtils.INSTANCE.getServerCameraRotation(partialTicks);
+
+        if (rotation == null) {
+            airplus$serverCameraSaved = false;
+            return;
+        }
+
+        final Entity entity = this.mc.getRenderViewEntity();
+
+        // FreeCam 等已接管 renderViewEntity 的情况交给它们自己处理
+        if (!(entity instanceof EntityPlayerSP) || entity != this.mc.thePlayer) {
+            airplus$serverCameraSaved = false;
+            return;
+        }
+
+        final EntityPlayerSP player = (EntityPlayerSP) entity;
+
+        airplus$serverCameraYaw = player.rotationYaw;
+        airplus$serverCameraPitch = player.rotationPitch;
+        airplus$serverCameraPrevYaw = player.prevRotationYaw;
+        airplus$serverCameraPrevPitch = player.prevRotationPitch;
+
+        player.rotationYaw = rotation.getYaw();
+        player.rotationPitch = rotation.getPitch();
+        player.prevRotationYaw = rotation.getYaw();
+        player.prevRotationPitch = rotation.getPitch();
+
+        airplus$serverCameraSaved = true;
+    }
+
+    @Unique
+    private void airplus$popServerCamera() {
+        if (--airplus$serverCameraDepth > 0) {
+            return;
+        }
+
+        if (airplus$serverCameraDepth < 0) {
+            airplus$serverCameraDepth = 0;
+        }
+
+        if (!airplus$serverCameraSaved) {
+            return;
+        }
+
+        airplus$serverCameraSaved = false;
+
+        final EntityPlayerSP player = this.mc.thePlayer;
+
+        if (player == null) {
+            return;
+        }
+
+        player.rotationYaw = airplus$serverCameraYaw;
+        player.rotationPitch = airplus$serverCameraPitch;
+        player.prevRotationYaw = airplus$serverCameraPrevYaw;
+        player.prevRotationPitch = airplus$serverCameraPrevPitch;
     }
 
     @Inject(method = "orientCamera", at = @At(value = "HEAD"))

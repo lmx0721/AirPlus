@@ -1,28 +1,21 @@
 /*
- * This file is part of ViaMCP - https://github.com/FlorianMichael/ViaMCP
- * Copyright (C) 2020-2023 FlorianMichael/EnZaXD and contributors
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation, either version 3 of the License, or
- * (at your option) any later version.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ * AirPlus Hacked Client
+ * A free open source mixin-based injection hacked client for Minecraft using Minecraft Forge.
+ * https://github.com/lmx0721/AirPlus
  */
 package net.airplus.viaversion.viamcp;
 
-import net.airplus.viaversion.vialoadingbase.ViaLoadingBase;
+import net.airplus.via.ViaClient;
+import net.airplus.via.ViaHooks;
 import net.airplus.viaversion.viamcp.gui.AsyncVersionSlider;
 
 import java.io.File;
-import java.util.concurrent.CompletableFuture;
 
+/**
+ * Compatibility facade over the bundled Via stack (ViaVersion / ViaBackwards / ViaRewind /
+ * ViaLegacy / ViaAprilFools). The old ViaMCP API is kept so the client's existing checks keep
+ * working; the engine below is the new one.
+ */
 public class ViaMCP {
     public final static int NATIVE_VERSION = 47;
     public static ViaMCP INSTANCE;
@@ -32,26 +25,18 @@ public class ViaMCP {
     }
 
     /**
-     * Whether ViaMCP / ViaLoadingBase has finished initialization.
-     * ViaLoadingBase is initialized asynchronously (protocol registration scans
-     * take ~0.5-1s); mixins must treat the uninitialized state as native 1.8.
+     * Whether the bundled ViaVersion has finished loading. Loading is asynchronous (protocol
+     * registration and mapping data take a moment); mixins must treat the uninitialized state as
+     * native 1.8.
      */
     public static boolean isReady() {
-        return INSTANCE != null && ViaLoadingBase.getInstance() != null;
+        return ViaClient.ready();
     }
 
     private AsyncVersionSlider asyncVersionSlider;
 
     public ViaMCP() {
-        ViaLoadingBase.ViaLoadingBaseBuilder.create()
-                .runDirectory(new File("ViaMCP"))
-                .nativeVersion(NATIVE_VERSION)
-                .onProtocolReload(comparableProtocolVersion -> {
-                    if (getAsyncVersionSlider() != null) {
-                        getAsyncVersionSlider().setVersion(comparableProtocolVersion.getVersion());
-                    }
-                })
-                .build();
+        ViaHooks.start(new File("./config/AirPlus/via"), "1.8.9");
     }
 
     public AsyncVersionSlider getAsyncVersionSlider() {
@@ -63,6 +48,6 @@ public class ViaMCP {
     }
 
     public void initAsyncSlider(int x, int y, int width, int height) {
-        CompletableFuture.runAsync(() -> asyncVersionSlider = new AsyncVersionSlider(-1, x, y, Math.max(width, 110), height));
+        this.asyncVersionSlider = new AsyncVersionSlider(-1, x, y, Math.max(width, 110), height);
     }
 }

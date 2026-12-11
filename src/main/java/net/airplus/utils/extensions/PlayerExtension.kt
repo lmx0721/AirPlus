@@ -246,8 +246,8 @@ private val grimDeferredPlacementActive: Boolean
         it.isNewerThanOrEqualTo(ProtocolVersion.v1_12) && it.isOlderThanOrEqualTo(ProtocolVersion.v1_12_2)
     }
 
-fun queueDeferredPlacement(packet: Packet<*>) {
-    if (!grimDeferredPlacementActive) {
+fun queueDeferredPlacement(packet: Packet<*>, force: Boolean = false) {
+    if (!force && !grimDeferredPlacementActive) {
         sendPacket(packet)
         return
     }
@@ -265,6 +265,7 @@ fun EntityPlayerSP.onPlayerRightClick(
     clickPos: BlockPos, side: EnumFacing, clickVec: Vec3,
     stack: ItemStack? = inventory.mainInventory[SilentHotbar.currentSlot],
     defer: Boolean = false,
+    forceDefer: Boolean = false,
 ): Boolean {
     val controller = mc.playerController ?: return false
 
@@ -278,7 +279,7 @@ fun EntityPlayerSP.onPlayerRightClick(
     val sendClick = {
         val packet = C08PacketPlayerBlockPlacement(clickPos, side.index, stack, facingX, facingY, facingZ)
 
-        if (defer) queueDeferredPlacement(packet) else sendPacket(packet)
+        if (defer) queueDeferredPlacement(packet, forceDefer) else sendPacket(packet)
 
         true
     }
@@ -331,7 +332,7 @@ fun EntityPlayerSP.onPlayerRightClick(
 }
 
 // Modified mc.playerController.sendUseItem() that sends correct stack in its C08
-fun EntityPlayerSP.sendUseItem(stack: ItemStack, defer: Boolean = false): Boolean {
+fun EntityPlayerSP.sendUseItem(stack: ItemStack, defer: Boolean = false, forceDefer: Boolean = false): Boolean {
     if (mc.playerController.isSpectator)
         return false
 
@@ -339,7 +340,7 @@ fun EntityPlayerSP.sendUseItem(stack: ItemStack, defer: Boolean = false): Boolea
 
     val packet = C08PacketPlayerBlockPlacement(stack)
 
-    if (defer) queueDeferredPlacement(packet) else sendPacket(packet)
+    if (defer) queueDeferredPlacement(packet, forceDefer) else sendPacket(packet)
 
     val prevSize = stack.stackSize
 

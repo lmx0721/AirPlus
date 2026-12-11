@@ -80,123 +80,86 @@ import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.roundToInt
 object Island : Module("Island", Category.RENDER) {
-    private val ClientName by text("ClientName", "Air")
-    // 全局默认风格（沿用旧版 "Style" 设置名以保持配置兼容；未单独设置风格的界面回退到此）
-    val style by choices("Style", arrayOf("ios", "legacy", "prism", "opai", "moonlight"), "legacy")
+    internal val ClientName by text("ClientName", "Air")
+    // 全局风格（沿用旧版 "Style" 设置名以保持配置兼容）；所有界面统一使用该风格
+    val style by choices("Style", arrayOf("ios", "legacy", "prism", "opai", "moonlight", "new"), "legacy")
 
-    // ===== 每个界面的独立风格覆盖（"Default" = 跟随全局默认风格 style）=====
-    private val watermarkIslandStyle by choices("Watermark-Style", arrayOf("Default", "ios", "legacy", "prism", "opai", "moonlight"), "Default")
-    private val musicIslandStyle by choices("Music-Style", arrayOf("Default", "ios", "legacy", "prism", "opai"), "Default")
-    private val notifyIslandStyle by choices("Notify-Style", arrayOf("Default", "ios", "legacy", "prism", "opai", "moonlight"), "Default")
-    private val chestIslandStyle by choices("Chest-Style", arrayOf("Default", "ios", "legacy", "prism", "opai"), "Default")
-    private val tabListIslandStyle by choices("TabList-Style", arrayOf("Default", "ios", "legacy", "prism", "opai"), "Default")
-    private val pearlIslandStyle by choices("Pearl-Style", arrayOf("Default", "ios", "legacy", "prism", "opai"), "Default")
-    private val scaffoldIslandStyle by choices("Scaffold-IslandStyle", arrayOf("Default", "ios", "legacy", "prism", "opai", "moonlight"), "Default")
-    private val gappleIslandStyle by choices("Gapple-Style", arrayOf("Default", "ios", "legacy", "prism", "opai"), "Default")
-    private val blinkIslandStyle by choices("Blink-Style", arrayOf("Default", "ios", "legacy", "prism", "opai"), "Default")
-    // 挖掘进度目前仅 legacy 有渲染实现，故只提供 Default / legacy
-    private val breakIslandStyle by choices("Break-Style", arrayOf("Default", "legacy"), "Default")
-
-    private val animTension by float("BounceTension", 0.01f, 0.01f..1.0f)
-    private val animFriction by float("BounceFriction", 0.12f, 0.01f..1.0f)
-    // 每个样式的圆角设置
-    private val iosRadius by float("iOS-Radius", 15F, 0F..50F) { styleUsed("ios") }
-    private val legacyRadius by float("Legacy-Radius", 14F, 0F..50F) { styleUsed("legacy") }
-
-    // 每个样式的展开动画设置
-    private val legacyExpandAnim by choices("Legacy-ExpandAnim", arrayOf("Bounce", "EaseOut", "Linear", "Back"), "Bounce") { styleUsed("legacy") }
-    private val iosExpandAnim by choices("iOS-ExpandAnim", arrayOf("Bounce", "EaseOut", "Linear", "Back"), "Bounce") { styleUsed("ios") }
-    private val prismExpandAnim by choices("Prism-ExpandAnim", arrayOf("Bounce", "EaseOut", "Linear", "Back"), "Bounce") { styleUsed("prism") }
-    private val opaiExpandAnim by choices("Opai-ExpandAnim", arrayOf("Bounce", "EaseOut", "Linear", "Back"), "Bounce") { styleUsed("opai") }
+    private val animTension by float("BounceTension", 0.01f, 0.01f..1.0f) { !styleUsed("new") }
+    private val animFriction by float("BounceFriction", 0.12f, 0.01f..1.0f) { !styleUsed("new") }
+    // 统一圆角 / 展开动画（所有风格共用）
+    internal val panelRadius by float("Radius", 14F, 0F..50F)
+    private val expandAnim by choices("ExpandAnim", arrayOf("Bounce", "EaseOut", "Linear", "Back"), "Bounce") { !styleUsed("new") }
 
     // iOS样式设置
     // 模糊类型/强度由 Client 模块的全局 Blur 设置统一控制（HudBlur）
 
-    private val logoIcon by choices("LogoIcon", arrayOf("Default", "A", "Diamond", "Radioactive", "Start", "Start2", "Earth"), "A")
+    private val logoIcon by choices("LogoIcon", arrayOf("Default", "A", "Diamond", "Radioactive", "Start", "Start2", "Earth"), "A") { !styleUsed("new") }
     private val pingIcon by choices("PingIcon", arrayOf("Default", "Ping2", "Ping3", "Ping4", "Ping5"), "Ping3") { styleUsed("legacy") || styleUsed("opai") }
     private val gappleIcon by choices("GappleIcon", arrayOf("Default", "Heart", "Heart2"), "Default") { styleUsed("legacy") || styleUsed("opai") }
     private val userIcon by choices("UserIcon", arrayOf("Default", "User2", "User3", "User4"), "Default") { styleUsed("legacy") || styleUsed("opai") }
 
-    private val customip by boolean("customIP", false) { styleUsed("legacy") || styleUsed("prism") || styleUsed("opai") }
-    private val ip by text("IP", "hidden.ip") { customip }
+    internal val customip by boolean("customIP", false) { styleUsed("legacy") || styleUsed("prism") || styleUsed("opai") || styleUsed("new") }
+    internal val ip by text("IP", "hidden.ip") { customip }
 
-    // legacy 样式背景：颜色与透明度统一由 color 类型设置控制（alpha 通道即透明度）
-    private val legacyBackground by color("Background", Color(0, 0, 0, 160)) { styleUsed("legacy") }
-    // legacy 样式品牌色（图标染色 / 客户端名文字等）
-    private val legacyAccent by color("Accent", Color(255, 255, 255)) { styleUsed("legacy") }
+    // 统一背景色 / 强调色（所有风格共用；alpha 即透明度）
+    internal val backgroundColor by color("Background", Color(0, 0, 0, 160))
+    internal val accentColor by color("Accent", Color(255, 255, 255))
 
-    // iOS 样式背景自定义颜色（含 alpha 通道，透明度直接由颜色 alpha 控制）
-    private val iosBackgroundColor by color("iOS-Background", Color(0, 0, 0)) { styleUsed("ios") }
+    // 统一阴影（所有风格共用）
+    internal val ShadowCheck by boolean("Shadow", true)
+    internal val shadowRadiusValue by float("Shadow-Radius", 15F, 1F..50F) { ShadowCheck }
+    internal val shadowColor by color("Shadow-Color", Color(0, 0, 0, 120)) { ShadowCheck }
 
-    private val ShadowCheck by boolean("Shadow", false) { styleUsed("legacy") }
-    private val shadowRadiusValue by float("Shadow-Radius", 15F, 1F..50F) { ShadowCheck }
-    private val shadowColor by color("Shadow-Color", Color(0, 0, 0, 120)) { ShadowCheck }
-
-    // iOS 样式阴影
-    private val iosShadowCheck by boolean("iOS-Shadow", false) { styleUsed("ios") }
-    private val iosShadowRadius by float("iOS-Shadow-Radius", 14F, 1F..50F) { styleUsed("ios") && iosShadowCheck }
-    private val iosShadowColor by color("iOS-Shadow-Color", Color(0, 0, 0, 110)) { styleUsed("ios") && iosShadowCheck }
-
-    // ===== Prism 新样式设置 =====
-    // 背景透明度直接由颜色 alpha 控制；blur 使用全局 Blur 设置
-    private val prismBackground by color("Prism-Background", Color(0, 0, 0, 235)) { styleUsed("prism") }
-    private val prismAccent by color("Prism-Accent", Color(108, 166, 255)) { styleUsed("prism") }
-    private val newRadius by float("New-Radius", 16F, 0F..50F) { styleUsed("prism") }
-    private val newShadowCheck by boolean("New-Shadow", true) { styleUsed("prism") }
-    private val newShadowRadius by float("New-Shadow-Radius", 14F, 1F..50F) { newShadowCheck && styleUsed("prism") }
-    private val newShadowColor by color("New-Shadow-Color", Color(0, 0, 0, 110)) { newShadowCheck && styleUsed("prism") }
+    // ===== Prism 新样式设置（背景/圆角/阴影已统一，见上）=====
 
     // ===== Opai 样式设置（视觉常量对照 Samsara DynamicIsland）=====
-    // 背景透明度/强调色等样式属性统一由 color 类型设置的 alpha/RGB 控制
-    private val opaiBackground by color("Opai-Background", Color(0, 0, 0, 152)) { styleUsed("opai") }
-    private val opaiAccent by color("Opai-Accent", Color(187, 195, 255)) { styleUsed("opai") }
-    private val opaiRadius by float("Opai-Radius", 8.5F, 0F..24F) { styleUsed("opai") }
     private val opaiSpeed by float("Opai-AnimSpeed", 1F, 0.25F..3F) { styleUsed("opai") }
     private val opaiStatusBar by boolean("Opai-StatusBar", true) { styleUsed("opai") }
     private val opaiProgress by boolean("Opai-Progress", true) { styleUsed("opai") }
-    private val opaiTabList by boolean("Opai-TabList", true) { styleUsed("opai") }
-    private val opaiTabListRows by int("Opai-TabList-Rows", 10, 5..20) { opaiTabList && styleUsed("opai") }
-    private val opaiChest by boolean("Opai-Chest", true) { styleUsed("opai") }
 
-    // ===== Moonlight 风格（Ported from MoonLight IslandRenderer）=====
-    private val moonlightBackground by color("Moonlight-Background", Color(0, 0, 0, 150)) { styleUsed("moonlight") }
-    private val moonlightAccent by color("Moonlight-Accent", Color(255, 255, 255)) { styleUsed("moonlight") }
+    // ===== Dynamic Island（"new" 风格）专属设置（通用项复用上面的共享设置）=====
+    internal val dynamicNotifyMax by int("Notify-Max", 3, 1..4) { styleUsed("new") }
+    internal val dynamicTopMargin by int("TopMargin", 14, 0..80) { styleUsed("new") }
+    internal val dynamicAnimSpeed by float("AnimSpeed", 1F, 0.4F..2.5F) { styleUsed("new") }
+    internal val dynamicOrbitSpeed by float("OrbitSpeed", 1F, 0.2F..3F) { styleUsed("new") }
+    // 拖尾长度：圆点轨迹保留时长（每个单位 30ms，越大拖尾越长）
+    internal val dynamicTrailLength by float("TrailLength", 26F, 4F..60F) { styleUsed("new") }
 
 
     // Blink 面板：Blink 启用时显示当前 blink 时间，Pulse 启用时显示进度条
-    private val blinkPanelCheck by boolean("Blink-Panel", true)
+    internal val blinkPanelCheck by boolean("Blink-Panel", true)
 
-    private val blurCheck by boolean("Blur", true)
-    private val glowCheck by boolean("Glow", true)
+    // 模糊类型/强度/辉光由 Client 模块的全局设置统一控制（HudBlur）
+    internal val blurCheck by boolean("Blur", true)
 
-    private val notifyDuration by int("NotifyTime(ms)", 1000, 100..10000)
+    internal val notifyDuration by int("NotifyTime(ms)", 2000, 100..10000)
     private val versionNameUp by text("VersionName", "development") { false }
-    private val ButtonColor by color("Button-Color", Color(20, 150, 180, 255)) { screenStyleOf(notifyIslandStyle) == "legacy" }
-    private val ModuleNotify by boolean("Notification", true)
-    private val isScaffold by boolean("Scaffold", true)
-    private val scaffoldStyle by choices("ScaffoldStyle", arrayOf("Classic", "Bar", "Minimal", "Compact", "Standard", "Circle", "Split", "Modern", "Outline"), "Classic") { isScaffold && screenStyleOf(scaffoldIslandStyle) == "legacy" }
-    private val ScaffoldTheme by color("ScaffoldTheme", Color(65, 130, 225)) { screenStyleOf(scaffoldIslandStyle) == "legacy" }
-    private val standardShowBlockCount by boolean("StandardShowBlockCount", true) { isScaffold && scaffoldStyle == "Standard" && screenStyleOf(scaffoldIslandStyle) == "legacy" }
+    private val ButtonColor by color("Button-Color", Color(20, 150, 180, 255)) { style == "legacy" }
+    internal val ModuleNotify by boolean("Notification", true)
+    internal val isScaffold by boolean("Scaffold", true)
+    private val scaffoldStyle by choices("ScaffoldStyle", arrayOf("Classic", "Bar", "Minimal", "Compact", "Standard", "Circle", "Split", "Modern", "Outline"), "Classic") { isScaffold && style == "legacy" }
+    private val ScaffoldTheme by color("ScaffoldTheme", Color(65, 130, 225)) { style == "legacy" }
+    private val standardShowBlockCount by boolean("StandardShowBlockCount", true) { isScaffold && scaffoldStyle == "Standard" && style == "legacy" }
 
-    private val breakProgressCheck by boolean("BreakProgress", true) { screenStyleOf(breakIslandStyle) == "legacy" }
-    private val breakProgressTheme by color("BreakProgressTheme", Color(225, 150, 65)) { screenStyleOf(breakIslandStyle) == "legacy" }
+    private val breakProgressCheck by boolean("BreakProgress", true) { style == "legacy" }
+    private val breakProgressTheme by color("BreakProgressTheme", Color(225, 150, 65)) { style == "legacy" }
     private val breakProgressOnlyFuckerNuker by boolean("OnlyFuckerAndNuker", true) { breakProgressCheck }
 
-    private val showGappleProgress by boolean("GappleProgress", true)
-    private val gappleProgressTheme by color("GappleProgressTheme", Color(255, 215, 0))
+    internal val showGappleProgress by boolean("GappleProgress", true)
+    internal val gappleProgressTheme by color("GappleProgressTheme", Color(255, 215, 0))
 
-    private val pearlCountdown by boolean("PearlCountdown", true)
+    private val pearlCountdown by boolean("PearlCountdown", true) { !styleUsed("new") }
 
-    private val ChestTheme by boolean("Chest", true)
-    private val ChestRounded by float("ChestRoundRadius", 4F, 0.0F..8.0F) { screenStyleOf(chestIslandStyle) == "legacy" || screenStyleOf(tabListIslandStyle) == "legacy" }
+    internal val ChestTheme by boolean("Chest", true)
+    private val ChestRounded by float("ChestRoundRadius", 4F, 0.0F..8.0F) { style == "legacy" }
 
-    private val tabListCheck by boolean("TabList", true)
-    private val tabListMaxRows by int("TabList-MaxRows", 20, 5..100)
+    internal val tabListCheck by boolean("TabList", true)
+    internal val tabListMaxRows by int("TabList-MaxRows", 20, 5..100)
 
-    private val bpsUpdateInterval by int("BPS-Update-Interval(ms)", 100, 50..500) { screenStyleOf(scaffoldIslandStyle) == "legacy" }
+    private val bpsUpdateInterval by int("BPS-Update-Interval(ms)", 100, 50..500) { style == "legacy" }
     private val versionNameDown = clientVersionText
 
-    private val showLyricOnIsland by boolean("ShowLyric", true) { screenStyleOf(musicIslandStyle) == "legacy" }
+    private val showLyricOnIsland by boolean("ShowLyric", true) { style == "legacy" }
     private val lyricDisplayMode by choices("LyricMode", arrayOf("None", "Below", "Inside", "Float", "Full"), "None") { showLyricOnIsland }
     private val lyricHeight by int("LyricHeight", 40, 20..80) { showLyricOnIsland && lyricDisplayMode != "None" }
     private val lyricFloatOffsetY by int("LyricFloatOffsetY", 20, 0..200) { showLyricOnIsland && (lyricDisplayMode == "Float" || lyricDisplayMode == "Full") }
@@ -220,16 +183,8 @@ object Island : Module("Island", Category.RENDER) {
     private val lyricFullAnimation by choices("LyricFullAnimation", arrayOf("None", "Fade", "SlideLeft", "SlideRight", "SlideUp", "SlideDown", "Scale", "Typewriter"), "Fade") { showLyricOnIsland && lyricDisplayMode == "Full" }
     private val lyricFullAnimTime by int("LyricFullAnimTime", 300, 100..1000) { showLyricOnIsland && lyricDisplayMode == "Full" && lyricFullAnimation != "None" }
 
-    /** 界面风格解析：单独覆盖为 "Default" 时回退到全局默认风格 */
-    private fun screenStyleOf(override: String): String = if (override == "Default") style else override
-
-    /** 某一风格是否正被全局默认或任一界面使用（用于设置项的可见性） */
-    private fun styleUsed(s: String): Boolean =
-        style == s || screenStyleOf(watermarkIslandStyle) == s || screenStyleOf(musicIslandStyle) == s ||
-            screenStyleOf(notifyIslandStyle) == s || screenStyleOf(chestIslandStyle) == s ||
-            screenStyleOf(tabListIslandStyle) == s || screenStyleOf(pearlIslandStyle) == s ||
-            screenStyleOf(scaffoldIslandStyle) == s || screenStyleOf(gappleIslandStyle) == s ||
-            screenStyleOf(blinkIslandStyle) == s || screenStyleOf(breakIslandStyle) == s
+    /** 某一风格是否为当前统一风格（用于设置项的可见性） */
+    private fun styleUsed(s: String): Boolean = style == s
 
     private var breakProgressTarget = 0F
     private var animatedBreakProgress = 0F
@@ -388,8 +343,8 @@ object Island : Module("Island", Category.RENDER) {
         // 遮罩半径/分角必须与外层 EmbeddedStencil 的岛体形状一致，
         // 否则模糊贴回会以直角溢出岛体的圆角轮廓
         if (blurCheck) {
-            // glow = glowCheck：Island 的 Glow 开关（总开关仍是 Client 模块的 Glow）
-            HudBlur.blur(x, y, x + w, y + h, radius, corners, glow = glowCheck)
+            // 辉光跟随 Client 模块的全局 Glow（Island 不再单独提供开关）
+            HudBlur.blur(x, y, x + w, y + h, radius, corners)
         }
     }
 
@@ -422,15 +377,8 @@ object Island : Module("Island", Category.RENDER) {
         return start + (target - start) * eased
     }
 
-    /** 展开动画曲线按当前激活界面的风格取值（renderMode 前缀决定风格） */
-    private fun getCurrentExpandAnim(renderMode: String): String {
-        return when {
-            renderMode.startsWith("OPAI_") -> opaiExpandAnim
-            renderMode.startsWith("IOS_") -> iosExpandAnim
-            renderMode.startsWith("NEW_") -> prismExpandAnim
-            else -> legacyExpandAnim
-        }
-    }
+    /** 展开动画曲线（所有风格统一使用 ExpandAnim 设置） */
+    private fun getCurrentExpandAnim(renderMode: String): String = expandAnim
 
     private fun getTabListHeaderFooter(): Pair<IChatComponent?, IChatComponent?> {
         try {
@@ -571,10 +519,9 @@ object Island : Module("Island", Category.RENDER) {
         }
     }
 
-    private fun getGappleEatingProgress(): Float {
+    internal fun getGappleEatingProgress(): Float {
         val gappleModule = gappleModuleRef ?: return 0f
         if (!gappleModule.state) return 0f
-
         // 初始化反射缓存（仅执行一次），避免每帧 getDeclaredMethod/getDeclaredField
         if (!gappleReflectInited) {
             gappleReflectInited = true
@@ -708,7 +655,17 @@ object Island : Module("Island", Category.RENDER) {
         if (mc.theWorld == null || mc.thePlayer == null) return@handler
     }
 
+    override fun onDisable() {
+        // "new" 风格由 DynamicIsland 渲染，禁用 Island 时同步清理其动画/通知状态
+        DynamicIsland.reset()
+    }
+
     val onRender2D = handler<Render2DEvent> {
+        // "new" 样式：整块岛体交给 DynamicIsland 渲染（单模块双文件式接入）
+        if (style == "new") {
+            DynamicIsland.renderFrame()
+            return@handler
+        }
         glPushMatrix()
         glEnable(GL_BLEND)
         glDisable(GL_TEXTURE_2D)
@@ -799,17 +756,17 @@ object Island : Module("Island", Category.RENDER) {
         var targetX = 0F
         var targetY = start_y
 
-        // ===== 统一界面优先级链：每个界面独立选择风格（"Default" 回退到全局 style）=====
-        val musicSt = screenStyleOf(musicIslandStyle)
-        val chestSt = screenStyleOf(chestIslandStyle)
-        val tabListSt = screenStyleOf(tabListIslandStyle)
-        val pearlSt = screenStyleOf(pearlIslandStyle)
-        val scaffoldSt = screenStyleOf(scaffoldIslandStyle)
-        val gappleSt = screenStyleOf(gappleIslandStyle)
-        val blinkSt = screenStyleOf(blinkIslandStyle)
-        val notifySt = screenStyleOf(notifyIslandStyle)
-        val breakSt = screenStyleOf(breakIslandStyle)
-        val watermarkSt = screenStyleOf(watermarkIslandStyle)
+        // ===== 统一界面优先级链：所有界面统一使用全局 style =====
+        val musicSt = style
+        val chestSt = style
+        val tabListSt = style
+        val pearlSt = style
+        val scaffoldSt = style
+        val gappleSt = style
+        val blinkSt = style
+        val notifySt = style
+        val breakSt = style
+        val watermarkSt = style
 
         // 音乐界面：legacy 走歌词特性（Full 模式占满岛体，优先级最高，与旧版一致）
         val musicLyricOn = musicSt == "legacy" && showLyricOnIsland && lyricDisplayMode == "Full" &&
@@ -818,8 +775,8 @@ object Island : Module("Island", Category.RENDER) {
         val musicPillOn = musicSt != "legacy" && MusicHub.isCurrentlyPlaying &&
                 (MusicHub.currentLyricDisplay.isNotEmpty() || MusicHub.currentMusicName != "None")
         // opai 的开箱 / TabList 面板有独立开关（关闭时该界面不显示）
-        val chestOn = isChestOpen && chestSlots.isNotEmpty() && (chestSt != "opai" || opaiChest)
-        val tabListOn = showTabList && playerList.isNotEmpty() && (tabListSt != "opai" || opaiTabList)
+        val chestOn = isChestOpen && chestSlots.isNotEmpty()
+        val tabListOn = showTabList && playerList.isNotEmpty()
         val pearlOn = pearlCountdown && pearlTicksRemaining >= 0f
         val scaffoldOn = isScaffold && (scaffoldModule?.state == true || scaffoldModule2?.state == true)
         val gappleOn = showGappleProgress && animatedGappleProgress > 0.01f && gappleModuleRef?.state == true
@@ -936,7 +893,7 @@ object Island : Module("Island", Category.RENDER) {
                     targetY = start_y.coerceIn(5f, height - targetHeight - 5f)
                 }
                 "OPAI_TABLIST" -> {
-                    val rows = playerList.size.coerceAtMost(opaiTabListRows)
+                    val rows = playerList.size.coerceAtMost(tabListMaxRows)
                     targetWidth = OPAI_PANEL_W
                     targetHeight = rows * OPAI_TABLIST_ROW + 4f
                     targetY = OPAI_IDLE_TOP
@@ -1178,29 +1135,29 @@ object Island : Module("Island", Category.RENDER) {
             val isMoonMode = renderMode.startsWith("MOON_")
             val currentRadius = when {
                 // Opai：待机收缩为胶囊（半径跟随动画高度），展开面板用固定圆角（Samsara RADIUS 逻辑）
-                isOpaiMode -> if (renderMode == "OPAI_WATERMARK") AnimGlobalHeight / 2f else opaiRadius.coerceAtMost(AnimGlobalHeight / 2f)
-                isIosMode -> if (renderMode == "IOS_CHEST") iosRadius else if (AnimGlobalHeight > 100f) iosRadius.coerceAtMost(AnimGlobalHeight / 2f) else iosRadius.coerceAtMost(AnimGlobalHeight / 2f)
-                isNewMode -> newRadius.coerceAtMost(AnimGlobalHeight / 2f)
+                isOpaiMode -> if (renderMode == "OPAI_WATERMARK") AnimGlobalHeight / 2f else panelRadius.coerceAtMost(AnimGlobalHeight / 2f)
+                isIosMode -> if (renderMode == "IOS_CHEST") panelRadius else if (AnimGlobalHeight > 100f) panelRadius.coerceAtMost(AnimGlobalHeight / 2f) else panelRadius.coerceAtMost(AnimGlobalHeight / 2f)
+                isNewMode -> panelRadius.coerceAtMost(AnimGlobalHeight / 2f)
                 isMoonMode -> 7f.coerceAtMost(AnimGlobalHeight / 2f)
-                AnimGlobalHeight > 30F -> if (renderMode == "CHEST" || renderMode == "TABLIST") ChestRounded else legacyRadius.coerceAtMost(AnimGlobalHeight / 2f)
-                else -> legacyRadius.coerceAtMost(AnimGlobalHeight / 2f)
+                AnimGlobalHeight > 30F -> if (renderMode == "CHEST" || renderMode == "TABLIST") ChestRounded else panelRadius.coerceAtMost(AnimGlobalHeight / 2f)
+                else -> panelRadius.coerceAtMost(AnimGlobalHeight / 2f)
             }
             // 各样式的阴影开关 / 强度 / 颜色相互独立（iOS / 新样式 / legacy）；
             // opai 对齐 Samsara：黑色指数衰减环形阴影常开、无设置项
             val useShadow = when {
                 isOpaiMode -> true
-                isIosMode -> iosShadowCheck
-                isNewMode -> newShadowCheck
+                isIosMode -> ShadowCheck
+                isNewMode -> ShadowCheck
                 else -> ShadowCheck
             }
             val shadowMaxDist = (when {
-                isIosMode -> iosShadowRadius
-                isNewMode -> newShadowRadius
+                isIosMode -> shadowRadiusValue
+                isNewMode -> shadowRadiusValue
                 else -> shadowRadiusValue
             }).toInt()
             val shadowCol = when {
-                isIosMode -> iosShadowColor
-                isNewMode -> newShadowColor
+                isIosMode -> shadowColor
+                isNewMode -> shadowColor
                 else -> shadowColor
             }
 
@@ -1209,7 +1166,7 @@ object Island : Module("Island", Category.RENDER) {
             val drawW = AnimGlobalWidth
             val drawH = AnimGlobalHeight
             
-            val isBelowMode = screenStyleOf(musicIslandStyle) == "legacy" && showLyricOnIsland && lyricDisplayMode == "Below"
+            val isBelowMode = style == "legacy" && showLyricOnIsland && lyricDisplayMode == "Below"
             val islandCorners = if (isBelowMode) RenderUtils.RoundedCorners.TOP_ONLY else RenderUtils.RoundedCorners.ALL
 
             try {
@@ -1242,11 +1199,11 @@ object Island : Module("Island", Category.RENDER) {
 
                 // 样式背景透明度直接取颜色自带的 alpha 通道（Opai-Background / iOS-Background 等颜色设置）
                 val bgColor = when {
-                    isOpaiMode -> opaiBackground
-                    isIosMode -> iosBackgroundColor
+                    isOpaiMode -> backgroundColor
+                    isIosMode -> backgroundColor
                     isNewMode -> newBackgroundColor(renderMode)
-                    isMoonMode -> moonlightBackground
-                    else -> legacyBackground
+                    isMoonMode -> backgroundColor
+                    else -> backgroundColor
                 }
                 RenderUtils.drawRoundedRect(
                     drawX, drawY,
@@ -1315,11 +1272,11 @@ object Island : Module("Island", Category.RENDER) {
                     }
                 }
                 RenderUtils.drawRoundedRect(drawX, drawY, drawX + drawW, drawY + drawH, (when {
-                    isOpaiMode -> opaiBackground
-                    isIosMode -> iosBackgroundColor
+                    isOpaiMode -> backgroundColor
+                    isIosMode -> backgroundColor
                     isNewMode -> newBackgroundColor(renderMode)
-                    isMoonMode -> moonlightBackground
-                    else -> legacyBackground
+                    isMoonMode -> backgroundColor
+                    else -> backgroundColor
                 }).rgb, currentRadius, islandCorners) // 异常回退保持原色
                 glEnable(GL_BLEND)
                 glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
@@ -1346,7 +1303,7 @@ object Island : Module("Island", Category.RENDER) {
             }
         }
 
-        if (screenStyleOf(musicIslandStyle) == "legacy" && showLyricOnIsland && lyricDisplayMode != "None") {
+        if (style == "legacy" && showLyricOnIsland && lyricDisplayMode != "None") {
             renderLyricDisplay()
         }
 
@@ -1438,7 +1395,7 @@ object Island : Module("Island", Category.RENDER) {
         "Stack Size: " + (if (count > 64) "\u00a7a" else if (count > 32) "\u00a7e" else "\u00a7c") + count
 
     private fun renderMoonlightPanel(x: Float, y: Float, w: Float, h: Float, title: String, desc: String, progress: Float) {
-        val accent = moonlightAccent.rgb
+        val accent = accentColor.rgb
         RenderUtils.drawRoundedRect(x + 6f, y, x + 6f + (w - 12f), y + 5f, Color(255, 255, 255, 80).rgb, 2.5f)
         RenderUtils.drawRoundedRect(x + 6f, y, x + 6f + (w - 12f) * progress.coerceIn(0f, 1f), y + 5f, Color(255, 255, 255, 255).rgb, 2.5f)
         Fonts.fontSemibold35.drawString(title, x + 5f, y + 6f, accent)
@@ -1446,7 +1403,7 @@ object Island : Module("Island", Category.RENDER) {
     }
 
     private fun renderMoonlightWatermark(x: Float, y: Float, w: Float, h: Float) {
-        Fonts.fontSemibold35.drawString(moonlightWatermarkTitle(), x + 5f, y + 5f, moonlightAccent.rgb)
+        Fonts.fontSemibold35.drawString(moonlightWatermarkTitle(), x + 5f, y + 5f, accentColor.rgb)
     }
 
     private fun renderGappleProgressContent(x: Float, y: Float, w: Float, h: Float) {
@@ -1614,7 +1571,7 @@ object Island : Module("Island", Category.RENDER) {
     private fun renderOpaiBlinkPanel(x: Float, y: Float, w: Float, h: Float) {
         val pulseOn = blinkModuleRef?.pulseEnabled() == true
         val progress = if (pulseOn) blinkModuleRef?.pulseProgress() ?: 0f else 0f
-        renderOpaiProgressPanel(x, y, w, opaiAccent, "Blink", blinkTimeString(), progress, glyph = "B")
+        renderOpaiProgressPanel(x, y, w, accentColor, "Blink", blinkTimeString(), progress, glyph = "B")
     }
 
     private fun renderIosPearl(x: Float, y: Float, w: Float, h: Float) {
@@ -2201,7 +2158,7 @@ object Island : Module("Island", Category.RENDER) {
         val iconY = y + (h - iconSize) / 2
         var cx = x + info.padding
 
-        val colorRGB = legacyAccent
+        val colorRGB = accentColor
         drawImage(getLogoResource(), cx, iconY, 15, 15, colorRGB)
         cx += 15F + info.elementSpacing
         Fonts.fontSemibold40.drawString(ClientName, cx, textBaseY, colorRGB.rgb)
@@ -2419,7 +2376,7 @@ object Island : Module("Island", Category.RENDER) {
             val dW = Fonts.fontRegular35.getStringWidth(notify.message)
             val w = 35F + max(tW, dW) + 20F
             val x = (width - w)/2
-            drawRoundedBorderRect(x, currentY, x+w, currentY+ITEM_NOTIFY_HEIGHT, 0.2F, legacyBackground.rgb, legacyBackground.rgb, 10F)
+            drawRoundedBorderRect(x, currentY, x+w, currentY+ITEM_NOTIFY_HEIGHT, 0.2F, backgroundColor.rgb, backgroundColor.rgb, 10F)
             notify.draw(x + padding, currentY + 5F)
             currentY += ITEM_NOTIFY_HEIGHT + 2F
         }
@@ -2429,7 +2386,7 @@ object Island : Module("Island", Category.RENDER) {
         val username = mc.session.username
         val fps = Minecraft.getDebugFPS()
         val pings = getSafePing()
-        val colorRGB = legacyAccent
+        val colorRGB = accentColor
         val text = " | $username | ${fps}fps | ${pings}ms"
         val mainText = ClientName
         val h = 38F
@@ -2439,7 +2396,7 @@ object Island : Module("Island", Category.RENDER) {
         val (nX, _) = spring(AnimGlobalX, x, VelGlobalX)
         AnimGlobalX = nX
         ShowShadow(x, y, wCalc, h)
-        drawRoundedBorderRect(x, y, x+wCalc, y+h, 0.5F, legacyBackground.rgb, legacyBackground.rgb, h/2)
+        drawRoundedBorderRect(x, y, x+wCalc, y+h, 0.5F, backgroundColor.rgb, backgroundColor.rgb, h/2)
         drawImage(ResourceLocation("airplus/logo_icon.png"), (x+5).toInt(), (y + (h-18)/2).toInt(), 18, 18, colorRGB)
         Fonts.fontSemibold40.drawString(mainText, x + 28, y + (h-9)/2+1, colorRGB.rgb)
         Fonts.fontSemibold40.drawString(text, x + 28 + Fonts.fontSemibold40.getStringWidth(mainText), y + (h-9)/2+1, -1)
@@ -3490,7 +3447,7 @@ object Island : Module("Island", Category.RENDER) {
         get() = styleUsed("prism")
 
     /** 新样式背景色（含 alpha 透明度） */
-    private fun newBackgroundColor(mode: String): Color = prismBackground
+    private fun newBackgroundColor(mode: String): Color = backgroundColor
 
     private data class NewTheme(
         val text: Color,
@@ -3503,7 +3460,7 @@ object Island : Module("Island", Category.RENDER) {
 
     private fun newTheme(): NewTheme = NewTheme(
         text = Color(255, 255, 255), sub = Color(139, 150, 163),
-        accent = prismAccent, track = Color(255, 255, 255, 24),
+        accent = accentColor, track = Color(255, 255, 255, 24),
         border = Color(255, 255, 255, 16), light = false
     )
 
@@ -4099,8 +4056,8 @@ object Island : Module("Island", Category.RENDER) {
         }
         fun separator() { cx += opaiSep(measure) }
 
-        icon(getLogoResource(), opaiAccent)
-        label(ClientName, opaiAccent)
+        icon(getLogoResource(), accentColor)
+        label(ClientName, accentColor)
         if (opaiStatusBar) {
             separator()
             icon(getUserResource(), opaiForeground)
@@ -4157,7 +4114,7 @@ object Island : Module("Island", Category.RENDER) {
     }
 
     private fun renderOpaiToggleRow(x: Float, y: Float, rowW: Float, n: ToggleNotification, t: Float, opacity: Float) {
-        val accent = opaiAccent
+        val accent = accentColor
         // 开关图标：轨道 26x16@(5,10) / 内轨 24x14@(6,11) / 旋钮 8+3.5t（Samsara drawIcon TOGGLE）
         val outline = opaiMix(opaiToggleOutline, accent, t)
         val track = opaiMix(opaiToggleTrack, accent, t)
@@ -4286,7 +4243,7 @@ object Island : Module("Island", Category.RENDER) {
 
     private fun renderOpaiScaffoldPanel(x: Float, y: Float, w: Float, h: Float) {
         val progress = animatedScaffoldProgress.coerceIn(0f, 1f)
-        renderOpaiProgressPanel(x, y, w, opaiAccent, "Scaffold Toggled", opaiScaffoldDetail(), progress)
+        renderOpaiProgressPanel(x, y, w, accentColor, "Scaffold Toggled", opaiScaffoldDetail(), progress)
     }
 
     private fun opaiPearlDetail(): String {
@@ -4299,7 +4256,7 @@ object Island : Module("Island", Category.RENDER) {
         val total = pearlLandingTicks.coerceAtLeast(1)
         val remaining = pearlTicksRemaining.coerceIn(0f, total.toFloat())
         val progress = (1f - remaining / total).coerceIn(0f, 1f)
-        renderOpaiProgressPanel(x, y, w, opaiAccent, "Pearl Landing", opaiPearlDetail(), progress,
+        renderOpaiProgressPanel(x, y, w, accentColor, "Pearl Landing", opaiPearlDetail(), progress,
             itemStack = ItemStack(Items.ender_pearl))
     }
 
@@ -4308,7 +4265,7 @@ object Island : Module("Island", Category.RENDER) {
 
     private fun renderOpaiGapplePanel(x: Float, y: Float, w: Float, h: Float) {
         val progress = animatedGappleProgress.coerceIn(0f, 1f)
-        renderOpaiProgressPanel(x, y, w, opaiAccent, "Eating Gapple", opaiGappleDetail(), progress,
+        renderOpaiProgressPanel(x, y, w, accentColor, "Eating Gapple", opaiGappleDetail(), progress,
             iconRes = getGappleResource())
     }
 
@@ -4323,7 +4280,7 @@ object Island : Module("Island", Category.RENDER) {
     }
 
     private fun renderOpaiMusicPanel(x: Float, y: Float, w: Float, h: Float) {
-        renderOpaiProgressPanel(x, y, w, opaiAccent, opaiMusicTitle(), opaiMusicDetail(),
+        renderOpaiProgressPanel(x, y, w, accentColor, opaiMusicTitle(), opaiMusicDetail(),
             MusicHub.progress.coerceIn(0f, 1f),
             coverUrl = MusicHub.currentCoverUrl)
     }
@@ -4331,7 +4288,7 @@ object Island : Module("Island", Category.RENDER) {
     // ---- iOS 风格 TabList（Samsara 无对应实现，按 Opai 视觉常量自行设计：头像 + 名字 + 4 段信号条）----
 
     private fun renderOpaiTabList(x: Float, y: Float, w: Float, h: Float, players: List<NetworkPlayerInfo>) {
-        val rows = players.take(opaiTabListRows)
+        val rows = players.take(tabListMaxRows)
         var rowY = y + 2f
         for (p in rows) {
             // 皮肤头像（64x64 皮肤图的 8,8 脸部区域 → 10x10）

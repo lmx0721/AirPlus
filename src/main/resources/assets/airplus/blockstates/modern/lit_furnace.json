@@ -1,0 +1,1 @@
+{"variants":{"facing=north":{"model":"bettermyau:modern/lit_furnace"},"facing=south":{"model":"bettermyau:modern/lit_furnace","y":180},"facing=west":{"model":"bettermyau:modern/lit_furnace","y":270},"facing=east":{"model":"bettermyau:modern/lit_furnace","y":90}}}

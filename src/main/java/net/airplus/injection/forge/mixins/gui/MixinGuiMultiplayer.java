@@ -10,6 +10,7 @@ import net.airplus.features.special.BungeeCordSpoof;
 import net.airplus.file.FileManager;
 import net.airplus.lang.LanguageKt;
 import net.airplus.ui.client.GuiClientFixes;
+import net.airplus.ui.client.GuiViaVersions;
 import net.airplus.ui.client.altmanager.GuiAltManager;
 import net.airplus.ui.client.tools.GuiTools;
 import net.airplus.viaversion.viamcp.ViaMCP;
@@ -46,9 +47,9 @@ public abstract class MixinGuiMultiplayer extends MixinGuiScreen {
         buttonList.add(new GuiButton(996, width - 120, yPosition, 62, 20, LanguageKt.translationMenu("altManager")));
         buttonList.add(new GuiButton(999, width - 52, yPosition, 46, 20, "Tools"));
 
-        // Via protocol version slider
-        if (ViaMCP.INSTANCE != null && ViaMCP.INSTANCE.getAsyncVersionSlider() != null) {
-            buttonList.add(ViaMCP.INSTANCE.getAsyncVersionSlider());
+        // Cross-version selection: a button opening the version list (within 160..270 keeps clear of BungeeCord Spoof)
+        if (ViaMCP.INSTANCE != null) {
+            buttonList.add(new GuiButton(995, 160, yPosition, 110, 20, "Version: " + GuiViaVersions.currentLabel()));
         }
     }
 
@@ -68,6 +69,9 @@ public abstract class MixinGuiMultiplayer extends MixinGuiScreen {
                 break;
             case 999:
                 mc.displayGuiScreen(new GuiTools((GuiScreen) (Object) this));
+                break;
+            case 995:
+                mc.displayGuiScreen(new GuiViaVersions((GuiScreen) (Object) this));
                 break;
         }
     }

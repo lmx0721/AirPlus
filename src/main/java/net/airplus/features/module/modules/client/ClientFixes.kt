@@ -47,7 +47,9 @@ object ClientFixes : Module("ClientFixes", Category.CLIENT) {
     var lastGuardian: Long = 0
     var lastArrow: Long = 0
     var invalidExperience: Int = 0
-    val CONST_VALID_SLOT_COUNT = arrayOf(0, 1, 3, 5, 9, 27, 54)
+    // 高版本区服的自定义箱子菜单可以是 9 的任意倍数（1.13+ 的 GENERIC_9x1..9x6 → 9/18/27/36/45/54），
+    // 缺了 18/36/45 会把正常的 S2D 当非法包取消，导致服务器菜单打不开
+    val CONST_VALID_SLOT_COUNT = arrayOf(0, 1, 3, 5, 9, 18, 27, 36, 45, 54)
     override fun onEnable() {
         lastExperience = 0
         lastExplosion = 0

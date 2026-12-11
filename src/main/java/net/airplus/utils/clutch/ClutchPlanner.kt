@@ -56,7 +56,8 @@ data class ClutchPlan(
  * - **时间前瞻**：放置不是瞬时的——旋转按速度要花若干 tick、放下的方块再 1 tick 才生效。
  *   对每个候选点先用「当前旋转 → 目标视线」的角差和旋转速度算出放置生效时刻，
  *   再用模拟轨迹表取届时玩家位置，一切判定（层高/距离/碰撞/视线/评分）都以届时位置为基准：
- *   届时块已在脚上（路径太高）或沉到脚以下 [MAX_DROP_BELOW_FEET] 格（路径太低）都直接剔除；
+ *   支撑块必须严格在脚下 —— 与脚同层/放到脚上（路径太高）直接放弃并继续往下搜，
+ *   沉到脚以下 [MAX_DROP_BELOW_FEET] 格（路径太低）也剔除；
  * - 枚举玩家脚下附近区域内的实体方块，选取「面向届时眼位」的面做 raytrace 验证；
  * - 评分优先「届时轨迹会经过的列」（能接住下落）与近距离；
  * - [isPlanViable] 每游戏 tick 用**剩余**旋转耗时复核计划，任一项失效立即放弃重选。
@@ -66,11 +67,11 @@ object ClutchPlanner : MinecraftInstance {
     /** 落点低于届时脚的最大格数：沉得更深的选点视为不可用，直接弃用。 */
     const val MAX_DROP_BELOW_FEET = 3
 
-    /** 届时允许的高于脚的最大层数（届时刻块已在头顶 = 路径太高，无意义）。 */
-    const val MAX_RISE_ABOVE_FEET = 1
-
     /** 搜索半径（水平，格）。 */
     private const val SEARCH_RADIUS = 4
+
+    /** 向下搜索层数的上限（下落越快、旋转越慢，需要往脚下搜得越深）。 */
+    private const val MAX_SEARCH_BELOW = 20
 
     /** 轨迹表长度（覆盖慢旋转的最坏前置 tick 数）。 */
     private const val MAX_LEAD_TICKS = 40
@@ -105,10 +106,12 @@ object ClutchPlanner : MinecraftInstance {
         val feet = BlockPos(player.posX, player.posY, player.posZ)
         val feetY = feet.y
 
-        // 届时最低脚位（决定搜索的垂直下限：下落越快越要搜得更低）
+        // 只搜脚下：支撑块必须严格低于脚（同层/放到脚上在坠落下都接不住，直接放弃再往下找）。
+        // 届时最低脚位决定向下搜多深：下落越快、旋转越慢，目标要埋得越深。
         val lowestFutureY = table.minOfOrNull { it.y } ?: player.posY
-        val dyLow = -(MAX_DROP_BELOW_FEET + (feetY - floor(lowestFutureY).toInt()).coerceAtLeast(0))
-        val dyHigh = MAX_RISE_ABOVE_FEET + (floor(lowestFutureY).toInt() - feetY).let { if (it > 0) it else 0 }
+        val fallExtension = (feetY - floor(lowestFutureY).toInt()).coerceIn(0, MAX_SEARCH_BELOW)
+        val dyLow = -(MAX_DROP_BELOW_FEET + fallExtension)
+        val dyHigh = -1
 
         val playerBox = player.entityBoundingBox
         val eyeHeight = player.getEyeHeight()
@@ -150,8 +153,8 @@ object ClutchPlanner : MinecraftInstance {
 
                         val futureFeetY = floor(future.y).toInt()
 
-                        // 届时层高窗口：块不能已在头上（路径太高），也不能沉得太深
-                        if (resultPos.y > futureFeetY + MAX_RISE_ABOVE_FEET) continue
+                        // 届时层高窗口：支撑块必须在脚下（脚上/更高一律放弃，继续往下找），也不能沉得太深
+                        if (resultPos.y >= futureFeetY) continue
                         if (resultPos.y < futureFeetY - MAX_DROP_BELOW_FEET) continue
 
                         // 粗剔除：届时不允许新块格与玩家碰撞盒重叠（防窒息/挤出）
@@ -199,8 +202,8 @@ object ClutchPlanner : MinecraftInstance {
         val future = predictPos(player, ticksToPlace)
         val futureFeetY = floor(future.y).toInt()
 
-        // 届时刻块已在脚上（路径太高）或沉到脚以下太深：立即放弃
-        if (plan.resultPos.y > futureFeetY + MAX_RISE_ABOVE_FEET) return false
+        // 届时刻块已不在脚下（脚上/更高）或沉得太深：立即放弃重选
+        if (plan.resultPos.y >= futureFeetY) return false
         if (plan.resultPos.y < futureFeetY - MAX_DROP_BELOW_FEET) return false
 
         // 目标位已被占据
@@ -220,10 +223,21 @@ object ClutchPlanner : MinecraftInstance {
                 ray.blockPos == plan.clickPos && ray.sideHit == plan.side
     }
 
-    /** 按当前旋转做视线 raytrace（放置前的最终验证）。 */
+    /** 按给定旋转做视线 raytrace（放置前的最终验证）。 */
     fun raytraceWithRotation(rotation: Rotation, reach: Double): MovingObjectPosition? {
         val player = mc.thePlayer ?: return null
         return raytraceFace(player.eyes, rotation, reach)
+    }
+
+    /**
+     * 从**当前眼位**重新对准点击点做 raytrace。
+     * 计划视线是按「届时眼位」算的，玩家已经下落一段后仍用旧视线可能偏出目标；
+     * 这里按实时眼位补一次瞄准，避免「看起来瞄准了却不放方块」。
+     */
+    fun raytraceAt(target: Vec3, reach: Double): MovingObjectPosition? {
+        val player = mc.thePlayer ?: return null
+        val eyes = player.eyes
+        return raytraceFace(eyes, rotationTo(eyes, target), reach)
     }
 
     /** 两旋转的角差（度，hypot(yaw, pitch)）。 */
@@ -314,13 +328,12 @@ object ClutchPlanner : MinecraftInstance {
     ): Double {
         var score = -2.0 * horizontalDist
 
-        // 高度偏好：与届时脚同层与下一层最好（撞上即重置坠落）
-        score += when (resultPos.y - futureFeetY) {
-            0 -> 5.0
-            -1 -> 4.0
-            -2 -> 2.0
-            1 -> 1.0
-            else -> 0.0
+        // 高度偏好：脚下一层最好（站上去刚好），越深越差
+        score += when (futureFeetY - resultPos.y) {
+            1 -> 6.0
+            2 -> 4.5
+            3 -> 2.5
+            else -> 0.5
         }
 
         // 届时轨迹对齐：从放置时刻起，轨迹 XZ 列经过 resultPos → 大加分（能接住）

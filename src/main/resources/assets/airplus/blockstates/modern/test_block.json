@@ -1,0 +1,1 @@
+{"variants":{"mode=accept":{"model":"bettermyau:modern/test_block_accept"},"mode=fail":{"model":"bettermyau:modern/test_block_fail"},"mode=log":{"model":"bettermyau:modern/test_block_log"},"mode=start":{"model":"bettermyau:modern/test_block_start"}}}

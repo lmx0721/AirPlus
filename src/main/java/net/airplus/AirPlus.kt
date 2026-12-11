@@ -173,16 +173,15 @@ object AirPlus {
 
 
         try {
-            // Initialize ViaMCP (protocol translation) and its version slider
-            // 协议栈初始化含大量类扫描/协议注册（约 0.5-1s），移入后台线程执行；
-            // 未就绪时相关 Mixin 按 ViaMCP.isReady() 回退到原生 1.8 行为
-            SharedScopes.IO.launch {
-                runCatching {
-                    ViaMCP.create()
-                    ViaMCP.INSTANCE.initAsyncSlider(160, 8, 110, 20)
-                }.onFailure {
-                    LOGGER.error("Failed to initialize ViaMCP.", it)
-                }
+            // Initialize the bundled Via stack (protocol translation) and its version slider.
+            // The heavy protocol/mapping loading happens on its own background thread inside
+            // ViaClient.start(); this call itself is cheap but touches renderers, so it stays on
+            // the client thread. Until ready, mixins fall back to native 1.8 behaviour.
+            runCatching {
+                ViaMCP.create()
+                ViaMCP.INSTANCE.initAsyncSlider(160, 8, 110, 20)
+            }.onFailure {
+                LOGGER.error("Failed to initialize ViaMCP.", it)
             }
 
             // Initialize the Chinese input fix (port of AirClient's InputFix)

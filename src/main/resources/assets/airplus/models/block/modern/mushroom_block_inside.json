@@ -1,0 +1,1 @@
+{"textures":{"particle":"bettermyau:modern/block/mushroom_block_inside","texture":"bettermyau:modern/block/mushroom_block_inside"},"elements":[{"from":[0,0,0],"to":[16,16,0],"faces":{"north":{"texture":"#texture","cullface":"north"}}}]}

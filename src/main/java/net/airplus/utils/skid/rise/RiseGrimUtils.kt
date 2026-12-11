@@ -6,14 +6,14 @@
 package net.airplus.utils.skid.rise
 
 import com.viaversion.viaversion.api.Via
-import com.viaversion.viaversion.api.minecraft.Position
+import com.viaversion.viaversion.api.minecraft.BlockPosition
 import com.viaversion.viaversion.api.protocol.packet.PacketWrapper
 import com.viaversion.viaversion.api.protocol.version.ProtocolVersion
-import com.viaversion.viaversion.api.type.Type
-import com.viaversion.viaversion.protocols.protocol1_19to1_18_2.Protocol1_19To1_18_2
-import com.viaversion.viaversion.protocols.protocol1_19to1_18_2.ServerboundPackets1_19
-import com.viaversion.viaversion.protocols.protocol1_9to1_8.Protocol1_9To1_8
-import com.viaversion.viaversion.protocols.protocol1_9to1_8.ServerboundPackets1_9
+import com.viaversion.viaversion.api.type.Types
+import com.viaversion.viaversion.protocols.v1_18_2to1_19.Protocol1_18_2To1_19
+import com.viaversion.viaversion.protocols.v1_18_2to1_19.packet.ServerboundPackets1_19
+import com.viaversion.viaversion.protocols.v1_8to1_9.Protocol1_8To1_9
+import com.viaversion.viaversion.protocols.v1_8to1_9.packet.ServerboundPackets1_9
 import net.airplus.utils.client.MinecraftInstance
 import net.airplus.utils.client.PacketUtils
 import net.airplus.utils.client.chat
@@ -114,11 +114,11 @@ object RiseGrimUtils : MinecraftInstance {
             val version = ViaLoadingBase.getInstance().targetVersion
             if (version.isNewerThanOrEqualTo(ProtocolVersion.v1_9)) {
                 val connection = Via.getManager().connectionManager.connections.iterator().next()
-                val wrapper = PacketWrapper.create(ServerboundPackets1_9.ENTITY_ACTION, connection)
-                wrapper.write(Type.VAR_INT, player.entityId)
-                wrapper.write(Type.VAR_INT, 8) // START_FALL_FLYING
-                wrapper.write(Type.VAR_INT, 0)
-                wrapper.sendToServer(Protocol1_9To1_8::class.java)
+                val wrapper = PacketWrapper.create(ServerboundPackets1_9.PLAYER_ACTION, connection)
+                wrapper.write(Types.VAR_INT, player.entityId)
+                wrapper.write(Types.VAR_INT, 8) // START_FALL_FLYING
+                wrapper.write(Types.VAR_INT, 0)
+                wrapper.sendToServer(Protocol1_8To1_9::class.java)
             }
         } catch (t: Throwable) {
             logViaError(t)
@@ -141,16 +141,16 @@ object RiseGrimUtils : MinecraftInstance {
                 version.isNewerThanOrEqualTo(ProtocolVersion.v1_19) -> {
                     val connection = Via.getManager().connectionManager.connections.iterator().next()
                     val wrapper = PacketWrapper.create(ServerboundPackets1_19.USE_ITEM, connection)
-                    wrapper.write(Type.VAR_INT, 1) // hand: main hand
-                    wrapper.write(Type.VAR_INT, sequence)
-                    wrapper.sendToServer(Protocol1_19To1_18_2::class.java)
+                    wrapper.write(Types.VAR_INT, 1) // hand: main hand
+                    wrapper.write(Types.VAR_INT, sequence)
+                    wrapper.sendToServer(Protocol1_18_2To1_19::class.java)
                 }
 
                 version.isNewerThanOrEqualTo(ProtocolVersion.v1_9) -> {
                     val connection = Via.getManager().connectionManager.connections.iterator().next()
                     val wrapper = PacketWrapper.create(ServerboundPackets1_9.USE_ITEM, connection)
-                    wrapper.write(Type.VAR_INT, 1) // hand: main hand
-                    wrapper.sendToServer(Protocol1_9To1_8::class.java)
+                    wrapper.write(Types.VAR_INT, 1) // hand: main hand
+                    wrapper.sendToServer(Protocol1_8To1_9::class.java)
                 }
 
                 else -> if (player.ticksExisted % 5 == 0)
@@ -173,16 +173,16 @@ object RiseGrimUtils : MinecraftInstance {
             val version = ViaLoadingBase.getInstance().targetVersion
             if (version.isNewerThanOrEqualTo(ProtocolVersion.v1_19)) {
                 val connection = Via.getManager().connectionManager.connections.iterator().next()
-                val wrapper = PacketWrapper.create(ServerboundPackets1_19.PLAYER_BLOCK_PLACEMENT, connection)
-                wrapper.write(Type.VAR_INT, 0) // hand: main hand
-                wrapper.write(Type.POSITION1_14, Position(blockX, blockY, blockZ))
-                wrapper.write(Type.VAR_INT, face)
-                wrapper.write(Type.FLOAT, offsetX)
-                wrapper.write(Type.FLOAT, offsetY)
-                wrapper.write(Type.FLOAT, offsetZ)
-                wrapper.write(Type.BOOLEAN, false)
-                wrapper.write(Type.VAR_INT, sequence)
-                wrapper.sendToServer(Protocol1_19To1_18_2::class.java)
+                val wrapper = PacketWrapper.create(ServerboundPackets1_19.USE_ITEM_ON, connection)
+                wrapper.write(Types.VAR_INT, 0) // hand: main hand
+                wrapper.write(Types.BLOCK_POSITION1_14, BlockPosition(blockX, blockY, blockZ))
+                wrapper.write(Types.VAR_INT, face)
+                wrapper.write(Types.FLOAT, offsetX)
+                wrapper.write(Types.FLOAT, offsetY)
+                wrapper.write(Types.FLOAT, offsetZ)
+                wrapper.write(Types.BOOLEAN, false)
+                wrapper.write(Types.VAR_INT, sequence)
+                wrapper.sendToServer(Protocol1_18_2To1_19::class.java)
             }
         } catch (t: Throwable) {
             logViaError(t)

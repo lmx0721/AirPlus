@@ -167,12 +167,16 @@ object Scaffold : Module("Scaffold", Category.WORLD, Keyboard.KEY_I) {
 
     // Rotation Options
     private val modeList =
-        choices("Rotations", arrayOf("Off", "Normal", "Stabilized", "ReverseYaw", "GodBridge"), "Normal")
+        choices("Rotations", arrayOf("Off", "Normal", "Stabilized", "ReverseYaw", "GodBridge", "OnTick"), "Normal")
 
     private val options = RotationSettingsWithRotationModes(this, modeList).apply {
         strictValue.excludeWithState()
         resetTicksValue.setSupport { it }
     }
+
+    // OnTick 回正包：放置 tick 内先发瞄准旋转包 → C08 放置 → 再发真实视角包，
+    // 即 1 tick 可发多个转头包，但每 tick 仍最多放置一个方块。
+    private val onTickRotationBack by boolean("OnTickRotationBack", false) { options.rotationMode == "OnTick" }
 
     // ReverseYaw 提前转头：启用模块后立刻开始转头，方向取自移动输入（无输入则按当前视角朝向为正方向）
     private val reverseYawAhead by boolean("ReverseYawAhead", true) { options.rotationMode == "ReverseYaw" }
@@ -231,6 +235,11 @@ object Scaffold : Module("Scaffold", Category.WORLD, Keyboard.KEY_I) {
 
     // Target placement
     var placeRotation: PlaceRotation? = null
+
+    // OnTick 放置旋转：仅在放置 tick 的 C08/飞行包发送前临时注入，随后立即还原（LiquidBounce ON_TICK）
+    private var pendingOnTickRotation: Rotation? = null
+    private var savedOnTickRotation: Rotation? = null
+    private var onTickRotationApplied = false
 
     // Launch position
     private var launchY = -999
@@ -305,6 +314,17 @@ object Scaffold : Module("Scaffold", Category.WORLD, Keyboard.KEY_I) {
 
     private val isGodBridgeEnabled
         get() = scaffoldMode == "GodBridge" || scaffoldMode == "Normal" && options.rotationMode == "GodBridge"
+
+    // OnTick：不提前转头，只在放置的那一 tick 把服务端旋转切到放置角度，发完包立刻还原
+    private val isOnTickRotation
+        get() = options.rotationMode == "OnTick" && !isGodBridgeEnabled
+
+    /**
+     * OnTick 回正包：本 tick 已注入放置旋转，且模块要求放置后立刻把服务端视角转回真实视角。
+     * 由 MixinEntityPlayerSP 在发包阶段读取（此时 MotionEvent.PRE 已把 currentRotation 切到放置角）。
+     */
+    fun shouldSendOnTickRotationBack(): Boolean =
+        state && isOnTickRotation && onTickRotationBack && onTickRotationApplied
 
     private var godBridgeTargetRotation: Rotation? = null
 
@@ -534,6 +554,13 @@ object Scaffold : Module("Scaffold", Category.WORLD, Keyboard.KEY_I) {
     }
 
     val onRotationUpdate = handler<RotationUpdateEvent> {
+        // OnTick：本 tick 的放置旋转已随 C08/飞行包发出，立刻还原真实旋转（等价 LiquidBounce 的还原包）
+        if (onTickRotationApplied) {
+            RotationUtils.currentRotation = savedOnTickRotation
+            savedOnTickRotation = null
+            onTickRotationApplied = false
+        }
+
         val player = mc.thePlayer ?: return@handler
 
         if (player.ticksExisted == 1) {
@@ -559,6 +586,12 @@ object Scaffold : Module("Scaffold", Category.WORLD, Keyboard.KEY_I) {
             return@handler
         }
 
+        if (isOnTickRotation) {
+            // 切到 OnTick 时撤销此前遗留的旋转目标，避免继续按旧目标转头
+            RotationUtils.releaseRotation(options)
+            return@handler
+        }
+
         if (options.rotationsActive && rotation != null) {
             val placeRotation = this.placeRotation?.rotation ?: rotation
 
@@ -569,9 +602,12 @@ object Scaffold : Module("Scaffold", Category.WORLD, Keyboard.KEY_I) {
     }
 
     val onTick = handler<GameTickEvent> {
+        pendingOnTickRotation = null
+
         val target = placeRotation?.placeInfo
 
-        val raycastProperly = !(scaffoldMode == "Expand" && expandLength > 1 || shouldGoDown) && options.rotationsActive
+        val raycastProperly =
+            !isOnTickRotation && !(scaffoldMode == "Expand" && expandLength > 1 || shouldGoDown) && options.rotationsActive
 
         /**
          * Calculate block raytracing process once to simulate proper vanilla ray-cast update logic.
@@ -607,16 +643,40 @@ object Scaffold : Module("Scaffold", Category.WORLD, Keyboard.KEY_I) {
         }
 
         raycast.let {
-            if (!options.rotationsActive || it != null && it.blockPos == target.blockPos && (!raycastProperly || it.sideHit == target.enumFacing)) {
+            if (!options.rotationsActive || isOnTickRotation || it != null && it.blockPos == target.blockPos && (!raycastProperly || it.sideHit == target.enumFacing)) {
                 val result = if (raycastProperly && it != null) {
                     PlaceInfo(it.blockPos, it.sideHit, it.hitVec)
                 } else {
                     target
                 }
 
-                place(result)
+                // OnTick：place() 成功后会清空 placeRotation，所以先记下本 tick 的放置旋转
+                val onTickRotation = if (isOnTickRotation) placeRotation?.rotation else null
+                if (place(result) && onTickRotation != null) {
+                    pendingOnTickRotation = onTickRotation
+                }
             }
         }
+    }
+
+    /**
+     * LiquidBounce RotationTiming.ON_TICK 的 AirPlus 实现：
+     * 平时不转头；只在放置 tick 的 C08 冲刷与飞行包发送之前，临时把服务端旋转切到放置角度，
+     * 使服务端收到的「旋转 + 放置」同 tick 且一致，随后立即还原真实视角。
+     * 时序：GameTickEvent(排队 C08) -> MotionEvent.PRE(注入旋转) -> C08+C03 发送 -> RotationUpdateEvent(还原)。
+     */
+    val onMotion = handler<MotionEvent> { event ->
+        if (event.eventState != EventState.PRE || !state || !isOnTickRotation) return@handler
+
+        val rotation = pendingOnTickRotation ?: return@handler
+        pendingOnTickRotation = null
+
+        // 其它模块已接管旋转时不抢占
+        if (RotationUtils.currentRotation != null) return@handler
+
+        savedOnTickRotation = null
+        RotationUtils.currentRotation = rotation
+        onTickRotationApplied = true
     }
 
     val onSneakSlowDown = handler<SneakSlowDownEvent> { event ->
@@ -871,11 +931,11 @@ object Scaffold : Module("Scaffold", Category.WORLD, Keyboard.KEY_I) {
         }
     }
 
-    private fun place(placeInfo: PlaceInfo) {
-        val player = mc.thePlayer ?: return
-        val world = mc.theWorld ?: return
+    private fun place(placeInfo: PlaceInfo): Boolean {
+        val player = mc.thePlayer ?: return false
+        val world = mc.theWorld ?: return false
 
-        if (!delayTimer.hasTimePassed() || shouldKeepLaunchPosition && launchY - 1 != placeInfo.vec3.yCoord.toInt() && scaffoldMode != "Expand") return
+        if (!delayTimer.hasTimePassed() || shouldKeepLaunchPosition && launchY - 1 != placeInfo.vec3.yCoord.toInt() && scaffoldMode != "Expand") return false
 
         val currentSlot = SilentHotbar.currentSlot
 
@@ -886,12 +946,12 @@ object Scaffold : Module("Scaffold", Category.WORLD, Keyboard.KEY_I) {
         val heldBlock = heldStack?.item as? ItemBlock
         if (heldStack == null || heldBlock == null || heldBlock.block is BlockBush || heldBlock.block in InventoryUtils.BLOCK_BLACKLIST || heldStack.stackSize <= 0 || sortByHighestAmount || earlySwitch) {
             val blockSlot = if (sortByHighestAmount) {
-                InventoryUtils.findLargestBlockStackInHotbar() ?: return
+                InventoryUtils.findLargestBlockStackInHotbar() ?: return false
             } else if (earlySwitch) {
                 InventoryUtils.findBlockStackInHotbarGreaterThan(amountBeforeSwitch)
-                    ?: InventoryUtils.findBlockInHotbar() ?: return
+                    ?: InventoryUtils.findBlockInHotbar() ?: return false
             } else {
-                InventoryUtils.findBlockInHotbar() ?: return
+                InventoryUtils.findBlockInHotbar() ?: return false
             }
 
             stack = player.hotBarSlot(blockSlot).stack
@@ -901,7 +961,7 @@ object Scaffold : Module("Scaffold", Category.WORLD, Keyboard.KEY_I) {
                     world, placeInfo.blockPos, placeInfo.enumFacing, player, stack
                 ) == false
             ) {
-                return
+                return false
             }
 
             if (autoBlock != "Off") {
@@ -909,7 +969,7 @@ object Scaffold : Module("Scaffold", Category.WORLD, Keyboard.KEY_I) {
             }
         }
 
-        tryToPlaceBlock(stack, placeInfo.blockPos, placeInfo.enumFacing, placeInfo.vec3)
+        val placed = tryToPlaceBlock(stack, placeInfo.blockPos, placeInfo.enumFacing, placeInfo.vec3)
 
         if (autoBlock == "Switch") SilentHotbar.resetSlot(this, true)
 
@@ -919,6 +979,8 @@ object Scaffold : Module("Scaffold", Category.WORLD, Keyboard.KEY_I) {
         if (trackCPS) {
             CPSCounter.registerClick(CPSCounter.MouseButton.RIGHT)
         }
+
+        return placed
     }
 
     private fun doPlaceAttempt(raytrace: MovingObjectPosition?, lastClick: Boolean, onSuccess: () -> Unit = { }) {
@@ -969,6 +1031,13 @@ object Scaffold : Module("Scaffold", Category.WORLD, Keyboard.KEY_I) {
 
     // Disabling module
     override fun onDisable() {
+        // 若在放置 tick 中途关闭，先把临时注入的服务端旋转还原，避免永久卡在放置角度
+        if (onTickRotationApplied) {
+            RotationUtils.currentRotation = savedOnTickRotation
+            savedOnTickRotation = null
+            onTickRotationApplied = false
+        }
+
         val player = mc.thePlayer ?: return
 
         if (!GameSettings.isKeyDown(mc.gameSettings.keyBindSneak)) {
@@ -995,6 +1064,9 @@ object Scaffold : Module("Scaffold", Category.WORLD, Keyboard.KEY_I) {
         }
 
         placeRotation = null
+        pendingOnTickRotation = null
+        savedOnTickRotation = null
+        onTickRotationApplied = false
         mc.timer.timerSpeed = 1f
 
         resetClutch()
@@ -1391,7 +1463,7 @@ object Scaffold : Module("Scaffold", Category.WORLD, Keyboard.KEY_I) {
 
         placeRotation ?: return false
 
-        if (options.rotationsActive && !isGodBridgeEnabled) {
+        if (options.rotationsActive && !isGodBridgeEnabled && !isOnTickRotation) {
             val rotationDifference = rotationDifference(placeRotation.rotation, currRotation)
             val rotationDifference2 = rotationDifference(placeRotation.rotation / 90F, currRotation / 90F)
 
@@ -1565,7 +1637,10 @@ object Scaffold : Module("Scaffold", Category.WORLD, Keyboard.KEY_I) {
         // Grim validates a placement against the rotation of the tick it arrived in, but only when the place
         // packet is received shortly before the flying packet - otherwise it falls back to the previous tick's
         // rotation and the placement gets swallowed (see PlayerExtension.flushDeferredPlacements).
-        val clickedSuccessfully = thePlayer.onPlayerRightClick(clickPos, side, hitVec, stack, defer = true)
+        // OnTick 模式无论目标版本都强制延迟，保证 C08 紧跟在注入的放置旋转之后发出。
+        val clickedSuccessfully = thePlayer.onPlayerRightClick(
+            clickPos, side, hitVec, stack, defer = true, forceDefer = isOnTickRotation
+        )
 
         if (clickedSuccessfully) {
             lastPlaceTick = thePlayer.ticksExisted
@@ -1600,7 +1675,7 @@ object Scaffold : Module("Scaffold", Category.WORLD, Keyboard.KEY_I) {
 
             onSuccess()
         } else {
-            if (thePlayer.sendUseItem(stack, defer = true)) {
+            if (thePlayer.sendUseItem(stack, defer = true, forceDefer = isOnTickRotation)) {
                 if (swing) mc.entityRenderer.itemRenderer.resetEquippedProgress2()
             }
         }

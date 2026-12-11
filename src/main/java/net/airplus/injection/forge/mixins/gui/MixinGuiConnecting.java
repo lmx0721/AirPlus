@@ -9,6 +9,8 @@ import net.airplus.ui.client.hud.element.elements.SessionInfo;
 import net.airplus.ui.font.Fonts;
 import net.airplus.utils.client.ServerUtils;
 import net.airplus.utils.render.RenderUtils;
+import net.airplus.via.ViaHooks;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiScreen;
 import net.minecraft.client.gui.ScaledResolution;
 import net.minecraft.client.multiplayer.GuiConnecting;
@@ -19,6 +21,7 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Overwrite;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(GuiConnecting.class)
@@ -30,6 +33,17 @@ public abstract class MixinGuiConnecting extends GuiScreen {
         ServerUtils.INSTANCE.setServerData(new ServerData("", ip + ":" + port, false));
         // Hanabi: reset the SessionInfo play timer on every server connect (HudWindowManager.startTime)
         SessionInfo.setStartTime(System.currentTimeMillis());
+        // Cross-version: remember host/port so the connector thread can decide the version.
+        ViaHooks.prepare(this, ip, port);
+    }
+
+    /** Cross-version: the saved-server constructor reports its ServerData (LAN worlds stay native). */
+    @Redirect(method = "<init>(Lnet/minecraft/client/gui/GuiScreen;Lnet/minecraft/client/Minecraft;Lnet/minecraft/client/multiplayer/ServerData;)V",
+            at = @At(value = "INVOKE", target = "Lnet/minecraft/client/Minecraft;setServerData(Lnet/minecraft/client/multiplayer/ServerData;)V"),
+            require = 0)
+    private void airplus$noteServerForVia(Minecraft mc, ServerData data) {
+        mc.setServerData(data);
+        ViaHooks.noteServerData(data);
     }
 
     /**

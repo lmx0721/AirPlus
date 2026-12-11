@@ -20,6 +20,7 @@ import net.airplus.utils.clutch.ClutchPlanner
 import net.airplus.utils.clutch.ClutchPlan
 import net.airplus.utils.clutch.ClutchTrajectoryEvaluator
 import net.airplus.utils.extensions.onPlayerRightClick
+import net.airplus.utils.human.VapeClickEngine
 import net.airplus.utils.inventory.SilentHotbar
 import net.airplus.utils.inventory.hotBarSlot
 import net.airplus.utils.inventory.inventorySlot
@@ -27,6 +28,7 @@ import net.airplus.utils.rotation.Rotation
 import net.airplus.utils.rotation.RotationSettings
 import net.airplus.utils.rotation.RotationUtils
 import net.minecraft.client.entity.EntityPlayerSP
+import net.minecraft.client.settings.KeyBinding
 import net.minecraft.item.ItemBlock
 import net.minecraft.item.ItemStack
 import net.minecraft.network.play.client.C0APacketAnimation
@@ -70,6 +72,11 @@ object Clutch : Module("Clutch", Category.PLAYER) {
     private val placeMode by choices("PlaceMode", arrayOf("Instant", "Aligned"), "Instant")
     private val swing by boolean("Swing", true)
 
+    // ---- 点击插入（两次放置之间插入鼠标点击，节奏与 AutoClicker 的 Vape 模式同一套引擎）----
+    private val cpsCheck by boolean("CPS", true)
+    private val cpsRange by intRange("CPS-Range", 8..12, 2..20) { cpsCheck }
+    private val cpsRandomization by choices("CPS-Randomization", arrayOf("Normal", "Extra", "Extra+"), "Extra+") { cpsCheck }
+
     // ---- 移动接管 ----
     private val moveMode by choices("MoveMode", arrayOf("Off", "Freeze", "Assist"), "Off")
 
@@ -87,6 +94,10 @@ object Clutch : Module("Clutch", Category.PLAYER) {
     private var plan: ClutchPlan? = null
     private var noPlanTicks = 0
     private var cooldown = 0
+
+    // CPS 点击引擎（Vape AutoClicker 节奏）
+    private val clickEngine = VapeClickEngine()
+    private var nextClickAt = 0L
 
     override val tag
         get() = strategy
@@ -154,16 +165,64 @@ object Clutch : Module("Clutch", Category.PLAYER) {
 
         // ---- 放置 ----
         val reach = mc.playerController?.blockReachDistance?.toDouble() ?: 4.5
-        val ray = ClutchPlanner.raytraceWithRotation(currRot, reach)
 
-        if (ray != null && ray.typeOfHit == MovingObjectPosition.MovingObjectType.BLOCK &&
-            ray.blockPos == activePlan.clickPos && ray.sideHit == activePlan.side &&
-            (placeMode == "Instant" || ClutchPlanner.rotationDiff(currRot, activePlan.rotation) <= alignThreshold)
-        ) {
-            if (place(activePlan, stack)) {
-                plan = null // 本块已放，下一 tick 重新规划
-            }
+        // 视线验证必须用**计划视线**：currRot 是上一 tick 的旋转，静默旋转下常常还没到位，
+        // 拿它 raytrace 就会「已经瞄准了却不放方块」。计划视线偏了时按当前眼位重新对准点击点。
+        var ray = ClutchPlanner.raytraceWithRotation(activePlan.rotation, reach)
+        if (!isPlannedHit(ray, activePlan)) {
+            ray = ClutchPlanner.raytraceAt(activePlan.hitVec, reach)
         }
+        val aligned = placeMode == "Instant" ||
+                ClutchPlanner.rotationDiff(RotationUtils.serverRotation, activePlan.rotation) <= alignThreshold
+
+        var placed = false
+        if (aligned && isPlannedHit(ray, activePlan) && place(activePlan, stack)) {
+            plan = null // 本块已放，下一 tick 重新规划
+            placed = true
+        }
+
+        // ---- CPS：两次放置之间插入鼠标点击 ----
+        tickCpsClicks(placedThisTick = placed)
+    }
+
+    private fun isPlannedHit(ray: MovingObjectPosition?, plan: ClutchPlan): Boolean =
+        ray != null &&
+                ray.typeOfHit == MovingObjectPosition.MovingObjectType.BLOCK &&
+                ray.blockPos == plan.clickPos &&
+                ray.sideHit == plan.side
+
+    /**
+     * 放置之间的插入点击：点击节奏直接复用 AutoClicker 的 Vape 引擎
+     * （Normal / Extra / Extra+ 三套随机化），每游戏 tick 到点则补一次左键点击。
+     */
+    private fun tickCpsClicks(placedThisTick: Boolean) {
+        if (!cpsCheck) return
+        if (placedThisTick) return // 正在放方块的这个 tick 不插点击
+        val player = mc.thePlayer ?: return
+        if (player.isUsingItem) return
+        // 准星正压在支撑块上时不点（避免把要踩的方块挖掉）
+        val mouse = mc.objectMouseOver
+        if (mouse?.typeOfHit == MovingObjectPosition.MovingObjectType.BLOCK && mouse.blockPos == plan?.clickPos) return
+
+        val now = System.currentTimeMillis()
+        if (nextClickAt == 0L) {
+            nextClickAt = now + nextClickDelay()
+            return
+        }
+        if (now < nextClickAt) return
+
+        KeyBinding.onTick(mc.gameSettings.keyBindAttack.keyCode)
+        nextClickAt = now + nextClickDelay()
+    }
+
+    private fun nextClickDelay(): Long {
+        val index = when (cpsRandomization) {
+            "Normal" -> 0
+            "Extra" -> 1
+            else -> 2
+        }
+        return clickEngine.calculateNextClickDelay(cpsRange.first, cpsRange.last, index)
+            .coerceAtLeast(15L)
     }
 
     /** 触发判定：预测轨迹命中「下落过深」或「掉虚空」。 */
@@ -318,6 +377,7 @@ object Clutch : Module("Clutch", Category.PLAYER) {
         engaged = false
         plan = null
         noPlanTicks = 0
+        resetCps()
         SilentHotbar.resetSlot(this)
         addNotification(Notification(name, message))
     }
@@ -327,6 +387,7 @@ object Clutch : Module("Clutch", Category.PLAYER) {
         plan = null
         noPlanTicks = 0
         cooldown = retriggerCooldown
+        resetCps()
         SilentHotbar.resetSlot(this)
     }
 
@@ -334,6 +395,12 @@ object Clutch : Module("Clutch", Category.PLAYER) {
         engaged = false
         plan = null
         noPlanTicks = 0
+        resetCps()
         SilentHotbar.resetSlot(this)
+    }
+
+    private fun resetCps() {
+        clickEngine.reset()
+        nextClickAt = 0L
     }
 }

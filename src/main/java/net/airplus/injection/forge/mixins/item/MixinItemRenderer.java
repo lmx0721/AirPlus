@@ -14,6 +14,8 @@ import net.airplus.features.module.modules.render.NoSwing;
 import net.airplus.features.module.modules.render.SilentHotbarModule;
 import net.airplus.features.module.modules.render.WeaponModel;
 import net.airplus.utils.inventory.SilentHotbar;
+import net.airplus.via.ViaOffhandBridge;
+import net.airplus.via.ViaOffhandState;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.entity.AbstractClientPlayer;
 import net.minecraft.client.entity.EntityPlayerSP;
@@ -178,7 +180,8 @@ public abstract class MixinItemRenderer {
 
             if (itemToRender.getItem() instanceof ItemMap) {
                 renderItemMap(abstractclientplayer, pitch, equipProgress, swingProgress);
-            } else if (abstractclientplayer.getItemInUseCount() > 0 || isForceBlocking) {
+            } else if ((!(ViaOffhandBridge.active() && ViaOffhandState.using(abstractclientplayer))
+                    && abstractclientplayer.getItemInUseCount() > 0) || isForceBlocking) {
                 EnumAction enumaction = isForceBlocking ? EnumAction.BLOCK : itemToRender.getItemUseAction();
 
                 switch (enumaction) {

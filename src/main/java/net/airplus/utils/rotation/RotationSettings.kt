@@ -59,6 +59,9 @@ open class RotationSettings(
 
     open val rotationsValue = boolean("Rotations", true) { aimMode != "Simple" && generalApply() }
     open val applyServerSideValue = boolean("ApplyServerSide", applyServerSideDefault) { rotationsActive && generalApply() }
+    // 相机视角展示服务端旋转：开启后第一人称相机按服务端（静默）旋转渲染，即角色真实朝向；
+    // 关闭时相机保持玩家真实视角（仅发包旋转）。只在 ApplyServerSide 启用时可配置。
+    open val showServerRotationValue = boolean("ShowServerRotation", false) { applyServerSide && generalApply() }
     open val simulateShortStopValue = boolean("SimulateShortStop", false) { rotationsActive && aimMode != "Simple" && generalApply() }
     open val rotationDiffBuildUpToStopValue = float("RotationDiffBuildUpToStop", 180f, 50f..720f) { simulateShortStop }
     open val maxThresholdAttemptsToStopValue = int("MaxThresholdAttemptsToStop", 1, 0..5) { simulateShortStop }
@@ -99,6 +102,7 @@ open class RotationSettings(
 
     open val applyServerSide: Boolean
         get() = applyServerSideValue.isActive()
+    val showServerRotation by showServerRotationValue
     val simulateShortStop by simulateShortStopValue
     val rotationDiffBuildUpToStop by rotationDiffBuildUpToStopValue
     val maxThresholdAttemptsToStop by maxThresholdAttemptsToStopValue

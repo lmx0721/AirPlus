@@ -9,6 +9,8 @@ plugins {
     id("com.github.johnrengelman.shadow") version "8.1.1"
     kotlin("jvm")
     id("com.gorylenko.gradle-git-properties") version "2.4.2"
+    // 把 Java 17 的 Via 库降级成 Java 8 字节码（游戏跑在 Java 8 上）。
+    id("xyz.wagyourtail.jvmdowngrader") version "2.0.1"
 }
 
 // Constants
@@ -78,7 +80,29 @@ repositories {
     mavenCentral()
     maven("https://repo.spongepowered.org/maven/")
     maven("https://jitpack.io/")
+    // 跨版本 Via：只读 POM，不读 Gradle 模块元数据——后者声明 Java 17，
+    // 而这些 jar 会在构建期被降级到 Java 8（见下方 via 配置）。
+    maven("https://repo.viaversion.com") {
+        metadataSources {
+            mavenPom()
+            artifact()
+        }
+    }
 }
+
+// 跨版本 Via 的库（Java 17 字节码）。游戏自带的 netty / guava / gson / log4j 不打包。
+val viaPatchedJar = layout.buildDirectory.file("via/via-java8.jar")
+val via: Configuration by configurations.creating {
+    isTransitive = true
+    exclude(group = "com.google.guava")
+    exclude(group = "com.google.code.gson")
+    exclude(group = "org.apache.logging.log4j")
+}
+jvmdg.downgradeTo.set(JavaVersion.VERSION_1_8)
+jvmdg.dg(via, false)
+
+// 构建期改写工具的源码集（独立于主源码集，用 ASM，不碰游戏类）
+val injectBuild = sourceSets.create("injectBuild")
 
 // Shadowed runtime dependencies
 val shadowImpl: Configuration by configurations.creating {
@@ -131,11 +155,22 @@ dependencies {
     // Nashorn (JS engine for the script system) - only available on the JDK 8 toolchain
     shadowImpl(files("libs/nashorn.jar"))
 
-    // Via
-    shadowImpl(files("libs/ViaBackwards-4.9.3-SNAPSHOT.jar"))
-    shadowImpl(files("libs/ViaRewind-3.0.7-SNAPSHOT.jar"))
-    shadowImpl(files("libs/ViaSnakeYaml-1.30.jar"))
-    shadowImpl(files("libs/ViaVersion-4.9.4-SNAPSHOT.jar"))
+    // ── 跨版本 Via 全家（ViaVersion / ViaBackwards / ViaRewind / ViaLegacy / ViaAprilFools）──
+    via("com.viaversion:viaversion-common:5.12.2")
+    via("com.viaversion:viabackwards-common:5.12.2")
+    via("com.viaversion:viarewind-common:4.2.0")
+    via("net.raphimc:ViaLegacy:3.1.0")
+    via("com.viaversion:viaaprilfools-common:4.2.3")
+    // 只给降级器当类路径（解析 Via 里继承的 netty 类型）；游戏自带同版本 netty，不打进成品。
+    via("io.netty:netty-all:4.0.23.Final")
+    // 降级后的 jar（合并并修补过，见 viaPatchJars）参与编译（javac 8 读不了 61 版 class）并打进成品；
+    // 外加 JvmDowngrader 的 Java 8 兼容桩。
+    shadowImpl(files(viaPatchedJar).builtBy("viaPatchJars"))
+    shadowImpl("xyz.wagyourtail.jvmdowngrader:jvmdowngrader-java-api:2.0.1:downgraded-8") {
+        isTransitive = false
+    }
+
+    "injectBuildImplementation"("org.ow2.asm:asm-debug-all:5.0.3")
 }
 
 // Tasks
@@ -192,14 +227,32 @@ tasks.shadowJar {
     exclude("module-info.class")
     exclude("META-INF/*.SF", "META-INF/*.RSA", "META-INF/*.DSA")
     exclude("META-INF/maven/**")
+    exclude("META-INF/coverage/**")
     exclude("META-INF/versions/**")
     exclude("org/apache/log4j/**")
     exclude("org/apache/commons/**")
     exclude("org/junit/**")
+    // JvmDowngrader 的构建期降级器（依赖 ASM 9）：运行时用不到，只要兼容桩。
+    exclude("xyz/wagyourtail/jvmdg/providers/**", "META-INF/services/xyz.wagyourtail.jvmdg.*")
 
     // Merge duplicate META-INF/services descriptors instead of letting one jar
     // silently overwrite another (critical for coroutines / sound SPI services)
     mergeServiceFiles()
+}
+
+// ── 跨版本 Via：降级后的 jar 合并与修补（不启动游戏） ──
+val viaPatchJars by tasks.registering(JavaExec::class) {
+    group = "airplus-via"
+    description = "把降级后的 Via jar 合并成一个，并修好 JvmDowngrader 写错的 StringBuilder.append(byte/short) 调用。"
+    dependsOn("compileInjectBuildJava")
+    classpath = injectBuild.runtimeClasspath
+    mainClass.set("net.airplus.injectbuild.ViaJarFix")
+    val inputJars = via.filter { !it.name.startsWith("netty-") }
+    inputs.files(inputJars)
+    outputs.file(viaPatchedJar)
+    doFirst {
+        setArgs(listOf(viaPatchedJar.get().asFile.absolutePath) + inputJars.files.map { it.absolutePath })
+    }
 }
 
 // Final artifact: remap the shadowed jar (replaces ForgeGradle's reobf)

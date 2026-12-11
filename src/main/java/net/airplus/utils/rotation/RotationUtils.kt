@@ -835,6 +835,30 @@ object RotationUtils : MinecraftInstance, Listenable {
         }
     }
 
+    /**
+     * 相机当前帧应展示的服务端旋转（上一 tick 发包角度 → 本 tick 旋转的插值）。
+     * 仅当接管模块同时开启 ApplyServerSide 与 ShowServerRotation 时生效，否则返回 null。
+     */
+    fun getServerCameraRotation(partialTicks: Float): Rotation? {
+        val rotation = currentRotation ?: return null
+        val settings = activeSettings ?: return null
+
+        if (!settings.applyServerSide || !settings.showServerRotation) {
+            return null
+        }
+
+        return serverRotation.lerpWith(rotation, partialTicks)
+    }
+
+    /**
+     * 模块主动放弃旋转接管（如 Scaffold 切到 OnTick 模式：不再提前转头）。
+     * 仅当当前接管者就是 [settings] 时生效，避免误清其它模块的旋转。
+     */
+    fun releaseRotation(settings: RotationSettings) {
+        if (activeSettings !== settings) return
+        resetRotation()
+    }
+
     private fun resetRotation() {
         resetTicks = 0
         currentRotation?.let { (yaw, _) ->

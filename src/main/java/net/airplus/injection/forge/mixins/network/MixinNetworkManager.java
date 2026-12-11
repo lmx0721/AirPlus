@@ -5,27 +5,25 @@
  */
 package net.airplus.injection.forge.mixins.network;
 
-import com.viaversion.viaversion.connection.UserConnectionImpl;
-import com.viaversion.viaversion.protocol.ProtocolPipelineImpl;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelHandlerContext;
-import io.netty.channel.socket.SocketChannel;
 import net.airplus.event.EventManager;
 import net.airplus.event.EventState;
 import net.airplus.event.PacketEvent;
-import net.airplus.viaversion.vialoadingbase.ViaLoadingBase;
-import net.airplus.viaversion.vialoadingbase.netty.VLBPipeline;
-import net.airplus.viaversion.vialoadingbase.netty.event.CompressionReorderEvent;
-import net.airplus.viaversion.viamcp.MCPVLBPipeline;
-import net.airplus.viaversion.viamcp.ViaMCP;
+import net.airplus.utils.client.PPSCounter;
+import net.airplus.via.ViaHooks;
+import net.minecraft.network.NettyEncryptingEncoder;
 import net.minecraft.network.NetworkManager;
 import net.minecraft.network.Packet;
-import net.airplus.utils.client.PPSCounter;
+import net.minecraft.util.CryptManager;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.ModifyVariable;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+import javax.crypto.SecretKey;
 
 @Mixin(NetworkManager.class)
 public abstract class MixinNetworkManager {
@@ -33,27 +31,40 @@ public abstract class MixinNetworkManager {
     @Shadow
     private Channel channel;
 
-    @Inject(method = "channelActive", at = @At("TAIL"))
-    private void injectViaPipeline(ChannelHandlerContext context, CallbackInfo callback) {
-        // Target protocol is the native 1.8 protocol, no translation needed
-        if (ViaLoadingBase.getInstance() == null
-                || ViaLoadingBase.getInstance().getTargetVersion().getVersion() == ViaMCP.NATIVE_VERSION
-                || !(context.channel() instanceof SocketChannel)) {
-            return;
-        }
+    @Shadow
+    private boolean isEncrypted;
 
-        final UserConnectionImpl user = new UserConnectionImpl(context.channel(), true);
-        new ProtocolPipelineImpl(user);
-        context.pipeline().addLast(new MCPVLBPipeline(user));
+    /**
+     * Cross-version: ties the version chosen for this connection (carried on the calling thread)
+     * to the new NetworkManager before its channel is initialized on the Netty thread.
+     */
+    @ModifyVariable(method = "createNetworkManagerAndConnect", at = @At("STORE"), ordinal = 0)
+    private static NetworkManager airplus$bindViaTarget(NetworkManager manager) {
+        return ViaHooks.bind(manager);
     }
 
+    /** Cross-version: compression handlers go in after ViaVersion's, which must sit inside them. */
     // MCP 1.8.9 的映射名就是拼写错误的 "setCompressionTreshold"（少一个 h）
-    @Inject(method = "setCompressionTreshold", at = @At("TAIL"))
-    private void injectCompressionReorder(int threshold, CallbackInfo callback) {
-        // Reorder Via handlers around the compression handlers once compression is enabled
-        if (this.channel != null && this.channel.pipeline().get(VLBPipeline.VIA_DECODER_HANDLER_NAME) != null) {
-            this.channel.pipeline().fireUserEventTriggered(new CompressionReorderEvent());
+    @Inject(method = "setCompressionTreshold", at = @At("RETURN"))
+    private void airplus$reorderVia(int threshold, CallbackInfo callback) {
+        if (this.channel != null) {
+            ViaHooks.afterCompression(this.channel);
         }
+    }
+
+    /**
+     * Cross-version, 1.6.4 and older: no length prefix on the wire and decryption only once the
+     * server asks for it, so encryption is wired up differently (see ViaClient).
+     */
+    @Inject(method = "enableEncryption", at = @At("HEAD"), cancellable = true)
+    private void airplus$legacyEncryption(SecretKey key, CallbackInfo callback) {
+        if (this.channel == null || !ViaHooks.legacyEncryption(this.channel)) {
+            return;
+        }
+        callback.cancel();
+        this.isEncrypted = true;
+        ViaHooks.enableLegacyEncryption(this.channel, CryptManager.createNetCipherInstance(2, key),
+                new NettyEncryptingEncoder(CryptManager.createNetCipherInstance(1, key)));
     }
 
     @Inject(method = "channelRead0", at = @At("HEAD"), cancellable = true)

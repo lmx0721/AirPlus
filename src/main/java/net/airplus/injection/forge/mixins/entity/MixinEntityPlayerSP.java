@@ -13,6 +13,7 @@ import net.airplus.features.module.modules.misc.PortalMenu;
 import net.airplus.features.module.modules.player.Derp;
 import net.airplus.features.module.modules.movement.InventoryMove;
 import net.airplus.features.module.modules.world.ChestStealer;
+import net.airplus.features.module.modules.world.scaffolds.Scaffold;
 import net.minecraft.inventory.ContainerChest;
 import net.minecraft.inventory.IInventory;
 import net.minecraft.world.IInteractionObject;
@@ -29,6 +30,9 @@ import net.airplus.utils.rotation.RotationSettings;
 import net.airplus.utils.rotation.RotationUtils;
 import net.airplus.utils.extensions.MathExtensionsKt;
 import net.airplus.utils.extensions.PlayerExtensionKt;
+import net.airplus.via.ViaElytraState;
+import net.airplus.via.ViaHooks;
+import net.airplus.via.ViaModernSwimmingState;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockFence;
 import net.minecraft.block.BlockFenceGate;
@@ -53,6 +57,7 @@ import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Overwrite;
 import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyVariable;
@@ -103,6 +108,12 @@ public abstract class MixinEntityPlayerSP extends MixinAbstractClientPlayer {
     private float lastReportedYaw;
     @Shadow
     private float lastReportedPitch;
+
+    /** ViaElytraState.input 需要的跳跃键 / 创造飞行状态（updatePlayerMoveState 之前的快照）。 */
+    @Unique
+    private boolean airplus$previousElytraJump;
+    @Unique
+    private boolean airplus$previousCreativeFlight;
 
     @Shadow
     public abstract void playSound(String name, float volume, float pitch);
@@ -207,11 +218,32 @@ public abstract class MixinEntityPlayerSP extends MixinAbstractClientPlayer {
             boolean moved = xDiff * xDiff + yDiff * yDiff + zDiff * zDiff > 9.0E-4 || positionUpdateTicks >= 20;
             boolean rotated = !FreeCam.INSTANCE.shouldDisableRotations() && (yawDiff != 0 || pitchDiff != 0);
 
+            // Scaffold OnTick 回正包：本 tick 拆成「瞄准旋转包 → C08 放置 → 真实视角包」，
+            // 每 tick 仍最多放置一个方块。1.8.9 服务端收到放置包时用最新旋转校验面，
+            // 因此瞄准包必须先于 C08；真实视角包由本 tick 的飞行包承担。
+            final boolean sendRotationBack = currentRotation != null
+                    && !FreeCam.INSTANCE.shouldDisableRotations()
+                    && Scaffold.INSTANCE.shouldSendOnTickRotationBack();
+
+            if (sendRotationBack) {
+                sendQueue.addToSendQueue(new C05PacketPlayerLook(yaw, pitch, motionEvent.getOnGround()));
+            }
+
             // Send deferred block placements (C08) right before the flying packet below. 1.9+ anticheats such as
             // Grim only validate a placement against the rotation of the tick it arrived in when the place packet
             // is received shortly before the flying packet, otherwise they fall back to the previous tick's
             // rotation. Sending both back to back keeps the placement and the rotation consistent.
             PlayerExtensionKt.flushDeferredPlacements();
+
+            if (sendRotationBack) {
+                // 转回真实视角：本 tick 飞行包以真实角度发送（带位置时为 C06），并同步 lastReported，
+                // 避免下一 tick 因视角差再补发一个重复的旋转包。
+                final EntityPlayerSP player = (EntityPlayerSP) (Object) this;
+
+                yaw = player.rotationYaw;
+                pitch = player.rotationPitch;
+                rotated = true;
+            }
 
             if (ridingEntity == null) {
                 if (moved && rotated) {
@@ -385,6 +417,8 @@ public abstract class MixinEntityPlayerSP extends MixinAbstractClientPlayer {
         boolean flag1 = movementInput.sneak;
         float f = 0.8F;
         boolean flag2 = movementInput.moveForward >= f;
+        airplus$previousElytraJump = movementInput.jump;
+        airplus$previousCreativeFlight = capabilities.isFlying;
         movementInput.updatePlayerMoveState();
 
         RotationUtils utils = RotationUtils.INSTANCE;
@@ -528,7 +562,29 @@ public abstract class MixinEntityPlayerSP extends MixinAbstractClientPlayer {
             horseJumpPower = 0f;
         }
 
+        // Via mixin 注入锚点：本方法被 @Overwrite，无法再向下面的 super 调用点注入。
+        ViaHooks.localLivingUpdatePreTravel((EntityPlayerSP) (Object) this);
+
         super.onLivingUpdate();
+
+        // LocalPlayer excludes the same jump edge which toggled creative flight, even off.
+        if (airplus$previousCreativeFlight == capabilities.isFlying) {
+            ViaElytraState.input((EntityPlayerSP) (Object) this, airplus$previousElytraJump);
+        }
+
+        // Via: modern swimming / water sprint adjustments (formerly injected at the super call).
+        final EntityPlayerSP self = (EntityPlayerSP) (Object) this;
+        if (ViaModernSwimmingState.swimming(self) && ViaModernSwimmingState.shouldStopSwimSprinting(self)) {
+            setSprinting(false);
+        }
+        // A running sprint ends in shallow water (in water, eyes above it): LocalPlayer.shouldStopRunSprinting.
+        if (ViaHooks.nativeModernTerrainPhysics(self) && isSprinting() && !ViaModernSwimmingState.swimming(self)
+                && !ViaModernSwimmingState.allowSprintStart(self)) {
+            setSprinting(false);
+        }
+        if (ViaHooks.nativeModernTerrainPhysics(self) && isInWater() && movementInput.sneak) {
+            motionY += -0.03999999910593033D;
+        }
 
         if (onGround && capabilities.isFlying && !mc.playerController.isSpectatorMode()) {
             capabilities.isFlying = false;

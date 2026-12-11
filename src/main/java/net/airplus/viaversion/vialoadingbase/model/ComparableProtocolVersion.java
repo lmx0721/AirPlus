@@ -1,53 +1,63 @@
 /*
- * This file is part of ViaLoadingBase - https://github.com/FlorianMichael/ViaLoadingBase
- * Copyright (C) 2022-2023 FlorianMichael/EnZaXD and contributors
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation, either version 3 of the License, or
- * (at your option) any later version.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ * AirPlus Hacked Client
+ * A free open source mixin-based injection hacked client for Minecraft using Minecraft Forge.
+ * https://github.com/lmx0721/AirPlus
  */
 package net.airplus.viaversion.vialoadingbase.model;
 
 import com.viaversion.viaversion.api.protocol.version.ProtocolVersion;
-import net.airplus.viaversion.vialoadingbase.ViaLoadingBase;
-public class ComparableProtocolVersion extends ProtocolVersion {
+
+/**
+ * Compatibility shim over the new Via stack: a version plus its index in the selectable list,
+ * with the comparison helpers the rest of the client already uses.
+ */
+public class ComparableProtocolVersion {
+    private final ProtocolVersion version;
     private final int index;
 
-    public ComparableProtocolVersion(final int version, final String name, final int index) {
-        super(version, name);
+    public ComparableProtocolVersion(final ProtocolVersion version, final int index) {
+        this.version = version;
         this.index = index;
     }
 
+    public ProtocolVersion getProtocolVersion() {
+        return version;
+    }
+
+    public int getVersion() {
+        return version.getVersion();
+    }
+
+    public String getName() {
+        return version.getName();
+    }
+
     public int getIndex() {
-        return this.index;
-    }
-
-    public boolean isOlderThan(final ProtocolVersion other) {
-        return this.getIndex() > ViaLoadingBase.fromProtocolVersion(other).getIndex();
-    }
-
-    public boolean isOlderThanOrEqualTo(final ProtocolVersion other) {
-        return this.getIndex() >= ViaLoadingBase.fromProtocolVersion(other).getIndex();
+        return index;
     }
 
     public boolean isNewerThan(final ProtocolVersion other) {
-        return this.getIndex() < ViaLoadingBase.fromProtocolVersion(other).getIndex();
+        return other != null && version.getVersion() > other.getVersion();
     }
 
     public boolean isNewerThanOrEqualTo(final ProtocolVersion other) {
-        return this.getIndex() <= ViaLoadingBase.fromProtocolVersion(other).getIndex();
+        return other != null && version.getVersion() >= other.getVersion();
+    }
+
+    public boolean isOlderThan(final ProtocolVersion other) {
+        return other != null && version.getVersion() < other.getVersion();
+    }
+
+    public boolean isOlderThanOrEqualTo(final ProtocolVersion other) {
+        return other != null && version.getVersion() <= other.getVersion();
     }
 
     public boolean isEqualTo(final ProtocolVersion other) {
-        return this.getIndex() == ViaLoadingBase.fromProtocolVersion(other).getIndex();
+        return other != null && version.getVersion() == other.getVersion();
+    }
+
+    @Override
+    public String toString() {
+        return getName();
     }
 }

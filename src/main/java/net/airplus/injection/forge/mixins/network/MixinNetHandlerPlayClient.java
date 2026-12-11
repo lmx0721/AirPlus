@@ -36,6 +36,7 @@ import net.minecraft.network.PacketThreadUtil;
 import net.minecraft.network.play.client.C17PacketCustomPayload;
 import net.minecraft.network.play.client.C19PacketResourcePackStatus;
 import net.minecraft.network.play.server.*;
+import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.MathHelper;
 import net.minecraft.world.WorldSettings;
 import org.spongepowered.asm.mixin.Final;
@@ -302,5 +303,25 @@ public abstract class MixinNetHandlerPlayClient {
         player.rotationYaw = (rotation.getYaw() + 0.000001f * sign) % 360.0F;
         player.rotationPitch = (rotation.getPitch() + 0.000001f * sign) % 360.0F;
         RotationUtils.INSTANCE.syncRotations();
+    }
+
+    /**
+     * 跨版本（高版本区服）兼容：1.13+ 的新方块实体（铜箱子、木桶、营火、钟、饰纹陶罐等）
+     * 在 1.8 里被 Via 映射成没有 TileEntity 的方块。服务端下发 S35 时
+     * {@code getTileEntity(pos)} 返回 null，原版 {@code tileEntity.onDataPacket(...)} 直接 NPE；
+     * PacketThreadUtil 会把异常抛到客户端主线程（日志 [Client thread/FATAL] Error executing task），
+     * 进服 / 打开服务器菜单那一瞬间刷十几条堆栈就会造成可感知的卡顿。
+     * 这里只做空值保护，其它行为保持原版。
+     */
+    @Redirect(method = "handleUpdateTileEntity", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/tileentity/TileEntity;onDataPacket(Lnet/minecraft/network/NetworkManager;Lnet/minecraft/network/play/server/S35PacketUpdateTileEntity;)V"))
+    private void airplus$skipMissingTileEntity(TileEntity tileEntity, NetworkManager manager, S35PacketUpdateTileEntity packet) {
+        if (tileEntity == null) return;
+
+        try {
+            tileEntity.onDataPacket(manager, packet);
+        } catch (RuntimeException ignored) {
+            // 现代 NBT 与 1.8 方块实体结构不完全兼容时保持静默，避免主线程刷 FATAL
+        }
     }
 }

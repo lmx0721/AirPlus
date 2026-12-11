@@ -1,0 +1,1 @@
+{"variants":{"facing=down":{"model":"bettermyau:modern/dropper_vertical","x":180},"facing=up":{"model":"bettermyau:modern/dropper_vertical"},"facing=north":{"model":"bettermyau:modern/dropper"},"facing=south":{"model":"bettermyau:modern/dropper","y":180},"facing=west":{"model":"bettermyau:modern/dropper","y":270},"facing=east":{"model":"bettermyau:modern/dropper","y":90}}}
