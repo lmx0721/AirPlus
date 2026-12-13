@@ -160,6 +160,7 @@ object ModuleManager : Listenable, Collection<Module> by MODULE_REGISTRY {
             KillAura,
             KillEffect,
             KillEffectV2,
+            Lidar,
             LiquidWalk,
             LongJump,
             MidClick,

@@ -13,6 +13,7 @@ import net.airplus.features.module.modules.combat.Backtrack;
 import net.airplus.features.module.modules.misc.OverrideRaycast;
 import net.airplus.features.module.modules.player.Reach;
 import net.airplus.features.module.modules.render.*;
+import net.airplus.features.module.modules.world.scaffolds.Scaffold;
 import net.airplus.utils.client.ClientUtils;
 import net.airplus.utils.render.LwjglCompat;
 import net.airplus.utils.render.MotionBlurRenderer;
@@ -126,6 +127,12 @@ public abstract class MixinEntityRenderer {
                         (float) airplus$motionBlur.getShutter(),
                         (float) airplus$motionBlur.getMaxLength(),
                         airplus$motionBlur.getTranslation());
+            }
+            // Lidar（MCshaders 移植）：同样在世界渲染完成、手部/ESP 之前。
+            // 深度取自当前主帧缓冲，点云只叠加到世界画面上。
+            final Lidar airplus$lidar = Lidar.INSTANCE;
+            if (airplus$lidar.handleEvents()) {
+                airplus$lidar.render();
             }
             FreeLook.INSTANCE.runWithoutSavingRotations(() -> {
                 FreeLook.INSTANCE.restoreOriginalRotation();
@@ -312,7 +319,12 @@ public abstract class MixinEntityRenderer {
             return;
         }
 
-        final Rotation rotation = RotationUtils.INSTANCE.getServerCameraRotation(partialTicks);
+        Rotation rotation = RotationUtils.INSTANCE.getServerCameraRotation(partialTicks);
+
+        // Scaffold 真实视角的渲染层平滑：实际玩家人为角度不变，仅在相机/手矩阵构建期间使用平滑角
+        if (rotation == null) {
+            rotation = Scaffold.INSTANCE.getSmoothRenderRotation(partialTicks);
+        }
 
         if (rotation == null) {
             airplus$serverCameraSaved = false;

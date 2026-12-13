@@ -34,6 +34,8 @@ public abstract class MixinPlayerControllerMPItemUseVia {
             require = 1, expect = 1, allow = 1)
     private ItemStack airplus$modernUseState(ItemStack stack, World world, EntityPlayer player) {
         if (player.getHeldItem() == stack && ViaHooks.nativeInteractionSessionIdentity(player) != null) {
+            // 1.9+ 没有剑格挡：不进入本地使用状态（否则会出现格挡姿态、0.2 减速和格挡音效）
+            if (stack.getItemUseAction() == net.minecraft.item.EnumAction.BLOCK) return stack;
             // Rewind represents a shield with a banner, which otherwise sends USE_ITEM but
             // never sets the native player's item-in-use flag or applies any walking slowdown.
             if (ViaModernItemUsePhysics.isShield(stack) || ViaModernItemUsePhysics.isSpear(stack)) {

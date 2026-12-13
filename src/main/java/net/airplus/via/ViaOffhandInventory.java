@@ -16,8 +16,7 @@ public final class ViaOffhandInventory extends InventoryBasic {
      * The outline an empty offhand slot shows. Kept here: as a mixin constant it would add a static
      * initializer to the inventory screen, which a client attached to a running game cannot do.
      */
-    public static final net.minecraft.util.ResourceLocation EMPTY_SLOT =
-            new net.minecraft.util.ResourceLocation("minecraft:textures/gui/sprites/container/slot/shield.png");
+
     private final EntityPlayer player;
 
     private ViaOffhandInventory(EntityPlayer player) {

@@ -124,6 +124,8 @@ object Island : Module("Island", Category.RENDER) {
     internal val dynamicOrbitSpeed by float("OrbitSpeed", 1F, 0.2F..3F) { styleUsed("new") }
     // 拖尾长度：圆点轨迹保留时长（每个单位 30ms，越大拖尾越长）
     internal val dynamicTrailLength by float("TrailLength", 26F, 4F..60F) { styleUsed("new") }
+    // 拖尾圆点（环绕小球）尺寸：通知界面按 0.75 倍绘制
+    internal val dynamicDotSize by float("Dot-Size", 4F, 2F..8F) { styleUsed("new") }
 
 
     // Blink 面板：Blink 启用时显示当前 blink 时间，Pulse 启用时显示进度条

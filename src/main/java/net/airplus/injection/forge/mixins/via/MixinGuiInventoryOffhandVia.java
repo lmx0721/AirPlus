@@ -33,11 +33,21 @@ public abstract class MixinGuiInventoryOffhandVia extends GuiContainer {
         // Copy a native inventory slot from the currently selected resource pack.
         drawTexturedModalRect(guiLeft + ViaOffhandInventory.X - 1, guiTop + ViaOffhandInventory.Y - 1, 7, 83, 18, 18);
         if (ViaOffhandState.get(mc.thePlayer) == null) {
-            mc.getTextureManager().bindTexture(ViaOffhandInventory.EMPTY_SLOT);
+            // 1.8.9 资源包里没有 1.9+ 的空副手槽精灵（原来绑的 shield.png 会画成紫黑缺贴图），
+            // 直接画一个淡色细框表示副手位置
+            GlStateManager.disableTexture2D();
             GlStateManager.enableBlend();
             GlStateManager.tryBlendFuncSeparate(770, 771, 1, 0);
-            Gui.drawModalRectWithCustomSizedTexture(guiLeft + ViaOffhandInventory.X, guiTop + ViaOffhandInventory.Y, 0, 0, 16, 16, 16F, 16F);
+            int x = guiLeft + ViaOffhandInventory.X + 3;
+            int y = guiTop + ViaOffhandInventory.Y + 3;
+            int w = 10;
+            int color = 0x40FFFFFF;
+            Gui.drawRect(x, y, x + w, y + 1, color);
+            Gui.drawRect(x, y + w - 1, x + w, y + w, color);
+            Gui.drawRect(x, y, x + 1, y + w, color);
+            Gui.drawRect(x + w - 1, y, x + w, y + w, color);
             GlStateManager.disableBlend();
+            GlStateManager.enableTexture2D();
         }
     }
 }

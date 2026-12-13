@@ -29,6 +29,15 @@ public abstract class MixinPlayerControllerMPSwordVia {
                 && ((C08PacketPlayerBlockPlacement) packet).getPlacedBlockDirection() == 255
                 && ((C08PacketPlayerBlockPlacement) packet).getStack() != null
                 && ((C08PacketPlayerBlockPlacement) packet).getStack().getItem() == stack.getItem()
+                && stack.getItemUseAction() == net.minecraft.item.EnumAction.BLOCK
+                && ViaHooks.nativeInteractionSessionIdentity(player) != null) {
+            // 1.9+ 服务端没有剑格挡：连使用包都不发，否则 1.8.9 后端仍会真的进入格挡状态
+            return;
+        }
+        if (packet instanceof C08PacketPlayerBlockPlacement && stack != null && player.getHeldItem() == stack
+                && ((C08PacketPlayerBlockPlacement) packet).getPlacedBlockDirection() == 255
+                && ((C08PacketPlayerBlockPlacement) packet).getStack() != null
+                && ((C08PacketPlayerBlockPlacement) packet).getStack().getItem() == stack.getItem()
                 && ViaHooks.nativeCosmeticSwordBlock(player, stack)) {
             Object identity = ViaHooks.nativeInteractionSessionIdentity(player);
             if (identity != null) {

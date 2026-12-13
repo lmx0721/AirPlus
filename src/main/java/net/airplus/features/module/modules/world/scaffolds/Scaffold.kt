@@ -174,6 +174,12 @@ object Scaffold : Module("Scaffold", Category.WORLD, Keyboard.KEY_I) {
         resetTicksValue.setSupport { it }
     }
 
+    // 渲染层平滑（参考 Rotations 渲染模块的 SmoothRotations/SmoothFactor）：
+    // 仅在相机/第一人称手的矩阵构建期间把视角插值到平滑角，实际旋转、发包与放置命中都用真实角度。
+    // 独立转头（静默 ApplyServerSide）场景由 RotationSettings 的 ShowServerRotation 负责，故此处只对真实视角生效。
+    private val smoothRotation by boolean("Smooth", false) { options.rotationsActive && !options.applyServerSide }
+    private val smoothFactor by float("SmoothFactor", 0.15f, 0.1f..0.9f) { smoothRotation }
+
     // OnTick 回正包：放置 tick 内先发瞄准旋转包 → C08 放置 → 再发真实视角包，
     // 即 1 tick 可发多个转头包，但每 tick 仍最多放置一个方块。
     private val onTickRotationBack by boolean("OnTickRotationBack", false) { options.rotationMode == "OnTick" }
@@ -300,6 +306,52 @@ object Scaffold : Module("Scaffold", Category.WORLD, Keyboard.KEY_I) {
     // Current rotation
     private val currRotation
         get() = RotationUtils.currentRotation ?: mc.thePlayer.rotation
+
+    // ---- 渲染层平滑状态（只用于相机/第一人称手的显示角度） ----
+    private var smoothRenderYaw = 0F
+    private var smoothRenderPitch = 0F
+    private var prevSmoothRenderYaw = 0F
+    private var prevSmoothRenderPitch = 0F
+    private var smoothRenderInit = false
+
+    /**
+     * 渲染层平滑旋转：相机 / 第一人称手在 [net.minecraft.client.renderer.EntityRenderer] 的
+     * setupCameraTransform / renderHand 期间临时使用该角度，作用域结束立刻还原。
+     * 玩家真实 rotationYaw/Pitch、C03 发包与放置射线仍使用未平滑的真实角度。
+     */
+    fun getSmoothRenderRotation(partialTicks: Float): Rotation? {
+        if (!state || !smoothRotation || !smoothRenderInit) return null
+        if (options.applyServerSide || !options.rotationsActive) return null
+
+        val yaw = prevSmoothRenderYaw + RotationUtils.angleDifference(smoothRenderYaw, prevSmoothRenderYaw) * partialTicks
+        val pitch = prevSmoothRenderPitch + (smoothRenderPitch - prevSmoothRenderPitch) * partialTicks
+        return Rotation(yaw, pitch)
+    }
+
+    /** 每个旋转 tick（真实旋转落地后）按 SmoothFactor 把平滑角逼近真实视角，插值思路同 Rotations 渲染模块。 */
+    private fun updateSmoothRender() {
+        val player = mc.thePlayer ?: return
+
+        if (!state || !smoothRotation || options.applyServerSide || !options.rotationsActive) {
+            smoothRenderInit = false
+            return
+        }
+
+        if (!smoothRenderInit) {
+            smoothRenderYaw = player.rotationYaw
+            smoothRenderPitch = player.rotationPitch
+            prevSmoothRenderYaw = smoothRenderYaw
+            prevSmoothRenderPitch = smoothRenderPitch
+            smoothRenderInit = true
+            return
+        }
+
+        prevSmoothRenderYaw = smoothRenderYaw
+        prevSmoothRenderPitch = smoothRenderPitch
+
+        smoothRenderYaw += RotationUtils.angleDifference(player.rotationYaw, smoothRenderYaw) * smoothFactor
+        smoothRenderPitch = (smoothRenderPitch + (player.rotationPitch - smoothRenderPitch) * smoothFactor).coerceIn(-90f, 90f)
+    }
 
     // Extra clicks
     private var extraClick = ExtraClickInfo(TimeUtils.randomClickDelay(extraClickCPS.first, extraClickCPS.last), 0L, 0)
@@ -551,6 +603,12 @@ object Scaffold : Module("Scaffold", Category.WORLD, Keyboard.KEY_I) {
         val player = mc.thePlayer ?: return false
         val current = RotationUtils.currentRotation ?: return true
         return abs(RotationUtils.angleDifference(current.yaw, player.rotationYaw)) <= tellyJumpYawDifference
+    }
+
+    // 平滑状态在真实旋转落地之后推进：RotationUtils 的 update() 挂在该事件的 -1 优先级，
+    // 这里用 -2 保证读到的是本 tick 已经应用过的真实旋转。
+    private val onSmoothRenderUpdate = handler<RotationUpdateEvent>(priority = -2) {
+        updateSmoothRender()
     }
 
     val onRotationUpdate = handler<RotationUpdateEvent> {

@@ -471,6 +471,7 @@
         "module.execution.description": "击杀目标后播放第一人称处决动画",
         "module.moreBends.description": "让模型的肢体动作更生动",
         "module.motionBlur.description": "运动模糊",
+        "module.lidar.description": "炫酷的镜头扫描效果!",
         "module.notifier.description": "提示你大部分信息",
         "module.rawInput.description": "鼠标输入修复",
         "module.sound.description": "自定义客户端音效。",

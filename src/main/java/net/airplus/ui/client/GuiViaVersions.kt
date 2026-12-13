@@ -9,7 +9,6 @@ import net.airplus.ui.font.Fonts
 import net.airplus.ui.font.GameFontRenderer
 import net.airplus.utils.render.HudBlur
 import net.airplus.utils.render.RenderUtils
-import net.airplus.utils.render.RenderUtils.RoundedCorners
 import net.airplus.utils.ui.AbstractScreen
 import net.airplus.via.ViaClient
 import net.airplus.via.ViaSettings
@@ -23,12 +22,12 @@ import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.sin
 
 /**
- * 跨版本选择界面（重构版）。
+ * 跨版本选择界面（极简毛玻璃版）。
  *
- * 深色毛玻璃面板 + 自动/原生快捷入口 + 按官方分组（正式版 / 远古版本 / 特殊版本）滚动的版本胶囊。
+ * 视觉只由「整屏 blur + 半透明遮罩」构成：没有面板实底、渐变、外阴影，
+ * 标题 / 快捷入口 / 版本胶囊 / 底栏直接浮在模糊画面上；所有可点击元素统一 2px 白色描边。
  * 选中的版本通过 [ViaUi.setGlobal] 写入 config/AirPlus/via.json，并通知服务器列表重新 ping。
  * 版本列表由 ViaVersion 异步加载，加载完成后界面会自动重建，无需手动刷新。
  */
@@ -37,21 +36,24 @@ class GuiViaVersions(private val prevGui: GuiScreen) : AbstractScreen() {
     private companion object {
         const val PILL_H = 24f
         const val PILL_GAP = 7f
-        const val SECTION_TITLE_H = 22f
-        const val SECTION_GAP = 14f
-        const val PANEL_RADIUS = 11f
-        const val PAD = 20f
-        const val HEADER_H = 112f
-        const val FOOTER_H = 46f
-        const val QUICK_H = 26f
+        const val SECTION_TITLE_H = 23f
+        const val SECTION_GAP = 16f
+        const val RADIUS = 7f
+        const val QUICK_H = 30f
+        const val HEADER_TOP = 26f
+        const val QUICK_TOP = 82f
+        const val CONTENT_TOP = 140f
+        const val FOOTER_H = 66f
+        const val SIDE_MARGIN = 34f
+        const val MAX_CONTENT_W = 640f
+        const val BORDER = 2f
 
-        val ACCENT = 0xFF6E9BFF.toInt()
         val TEXT = 0xFFF2F4F8.toInt()
-        val TEXT_SOFT = 0xFFA8B0BF.toInt()
-        val TEXT_MUTED = 0xFF707A8B.toInt()
-        val OK_GREEN = 0xFF56C08A.toInt()
-        val WARN_AMBER = 0xFFE2B04A.toInt()
-        val FAIL_RED = 0xFFE06C6C.toInt()
+        val TEXT_SOFT = 0xFFC6CDD9.toInt()
+        val TEXT_MUTED = 0xFF8E97A7.toInt()
+        val OK_GREEN = 0xFF6BD6A0.toInt()
+        val WARN_AMBER = 0xFFE6B45C.toInt()
+        val FAIL_RED = 0xFFE47575.toInt()
 
         /** 多人游戏界面按钮上的当前版本文本。 */
         @JvmStatic
@@ -65,7 +67,7 @@ class GuiViaVersions(private val prevGui: GuiScreen) : AbstractScreen() {
         }
     }
 
-    /** 一个可点击的版本胶囊；x/y/w 由 [layout] 在无滚动状态下算好，绘制/命中时统一减去 scroll。 */
+    /** 一个可点击的版本胶囊；x/y/w 由 [rebuild] 在无滚动状态下算好，绘制/命中时统一减去 scroll。 */
     private class Entry(val choice: String, val label: String, val detail: String) {
         var x = 0f
         var y = 0f
@@ -75,11 +77,6 @@ class GuiViaVersions(private val prevGui: GuiScreen) : AbstractScreen() {
     private class Section(val title: String, val entries: MutableList<Entry>) {
         var titleY = 0f
     }
-
-    private var panelX = 0f
-    private var panelY = 0f
-    private var panelW = 0f
-    private var panelH = 0f
 
     private var contentLeft = 0f
     private var contentRight = 0f
@@ -108,20 +105,21 @@ class GuiViaVersions(private val prevGui: GuiScreen) : AbstractScreen() {
         val sr = ScaledResolution(mc)
         width = sr.scaledWidth
         height = sr.scaledHeight
+        layout()
+        lastVersionCount = ViaUi.versionCount()
+        rebuild()
+    }
 
-        panelW = min(540f, width - 36f)
-        panelH = min(400f, height - 36f)
-        panelX = width / 2f - panelW / 2f
-        panelY = height / 2f - panelH / 2f
+    /** 无卡片布局：内容在模糊背景上居中排布，超宽屏限制最大宽度避免列表散开。 */
+    private fun layout() {
+        val contentW = min(MAX_CONTENT_W, width - SIDE_MARGIN * 2f)
+        contentLeft = width / 2f - contentW / 2f
+        contentRight = contentLeft + contentW
+        contentTop = CONTENT_TOP
+        contentBottom = max(contentTop + 30f, height - FOOTER_H)
 
-        contentLeft = panelX + PAD
-        // 右侧留出滚动条的位置
-        contentRight = panelX + panelW - PAD - 8f
-        contentTop = panelY + HEADER_H
-        contentBottom = panelY + panelH - FOOTER_H
-
-        backRect = floatArrayOf(panelX + panelW - PAD - 88f, panelY + panelH - 34f, 88f, 24f)
-        refreshRect = floatArrayOf(panelX + panelW - PAD - 56f, panelY + 18f, 56f, 22f)
+        refreshRect = floatArrayOf(contentRight - 62f, HEADER_TOP - 3f, 62f, 26f)
+        backRect = floatArrayOf(contentRight - 86f, height - 56f, 86f, 28f)
 
         quickEntries = listOf(
             Entry(ViaSettings.AUTO, "自动选择", "按服务器实际版本自动协商"),
@@ -129,15 +127,14 @@ class GuiViaVersions(private val prevGui: GuiScreen) : AbstractScreen() {
         )
         var quickX = contentLeft
         for (entry in quickEntries) {
-            entry.w = Fonts.fontRegular30.getStringWidth(entry.label) + 30f
+            entry.w = min(
+                Fonts.fontRegular30.getStringWidth(entry.label) + 44f,
+                max((contentW - 10f) / 2f, 100f)
+            )
             entry.x = quickX
-            entry.y = panelY + 72f
-            entry.w = min(entry.w, contentRight - quickX)
-            quickX += entry.w + 8f
+            entry.y = QUICK_TOP
+            quickX += entry.w + 10f
         }
-
-        lastVersionCount = ViaUi.versionCount()
-        rebuild()
     }
 
     /** 读取 ViaUi 的分组快照并重新排版（版本列表还没加载时 sections 为空，由绘制阶段显示状态）。 */
@@ -182,17 +179,17 @@ class GuiViaVersions(private val prevGui: GuiScreen) : AbstractScreen() {
         width = sr.scaledWidth
         height = sr.scaledHeight
 
-        // ViaVersion 加载完成后自动补全列表
-        if (ViaUi.versionCount() != lastVersionCount) rebuild()
+        // 窗口尺寸变化 / ViaVersion 加载完成后自动重排
+        if (ViaUi.versionCount() != lastVersionCount) {
+            layout()
+            rebuild()
+        }
 
         val dt = RenderUtils.deltaTime.toFloat()
         val hoverStep = if (dt > 0f) (1f - exp(-dt / 55f)).coerceIn(0.1f, 0.6f) else 0.3f
         openAnim += (1f - openAnim) * if (dt > 0f) (1f - exp(-dt / 90f)).coerceIn(0.08f, 0.5f) else 0.25f
 
-        drawBackground(0)
-        // 压暗原生背景，让面板成为视觉焦点
-        RenderUtils.drawRect(0f, 0f, width.toFloat(), height.toFloat(), 0x64000000)
-        drawPanel()
+        drawBackdrop()
 
         // 滚动平滑（时间无关的指数逼近）
         if (dt > 0f) {
@@ -204,108 +201,88 @@ class GuiViaVersions(private val prevGui: GuiScreen) : AbstractScreen() {
         }
 
         val choice = ViaSettings.global()
-        val pulse = 0.5f + 0.5f * sin(System.currentTimeMillis() / 620.0).toFloat()
-
-        drawHeader(choice, pulse, mouseX, mouseY, hoverStep)
         hoveredInfo = null
-        drawQuickEntries(choice, pulse, mouseX, mouseY, hoverStep)
-        drawContent(choice, pulse, mouseX, mouseY, hoverStep)
+        drawHeader(mouseX, mouseY, hoverStep)
+        drawQuickEntries(choice, mouseX, mouseY, hoverStep)
+        drawContent(choice, mouseX, mouseY, hoverStep)
         drawScrollbar()
         drawFooter(mouseX, mouseY, hoverStep)
 
         super.drawScreen(mouseX, mouseY, partialTicks)
     }
 
-    // ------------------------------------------------------------------ 面板
+    // ------------------------------------------------------------------ 背景
 
-    private fun drawPanel() {
-        // 毛玻璃：先对面板区域做模糊，再叠半透明深色底；模糊不可用时深色底本身也足够可读
+    /**
+     * 背景：先每帧整屏铺满一次底色（覆盖上一帧残留像素），再做整屏 blur + 半透明遮罩。
+     * 不铺满直接 blur 会把上一帧的界面一起模糊进来，滚动/悬停时形成拖影（运动模糊）。
+     */
+    private fun drawBackdrop() {
+        drawBackground(0)
         HudBlur.advanceFrame()
-        HudBlur.blur(panelX, panelY, panelX + panelW, panelY + panelH, radius = PANEL_RADIUS)
-
-        RenderUtils.drawRoundedRect(
-            panelX - 9f, panelY - 5f, panelX + panelW + 9f, panelY + panelH + 11f,
-            fade(0x28000000), PANEL_RADIUS + 7f
-        )
-        RenderUtils.drawRoundedRect(
-            panelX, panelY, panelX + panelW, panelY + panelH, fade(0xD214171D.toInt()), PANEL_RADIUS
-        )
-        RenderUtils.drawRoundedRect(
-            panelX, panelY, panelX + panelW, panelY + panelH * 0.45f,
-            fade(0x12FFFFFF), PANEL_RADIUS, RoundedCorners.TOP_ONLY
-        )
-        RenderUtils.drawRoundedBorder(
-            panelX, panelY, panelX + panelW, panelY + panelH, 1f, fade(0x2EFFFFFF), PANEL_RADIUS
-        )
+        HudBlur.blur(0f, 0f, width.toFloat(), height.toFloat())
+        RenderUtils.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fade(0x590A0C11))
     }
 
-    private fun drawHeader(choice: String, pulse: Float, mouseX: Int, mouseY: Int, hoverStep: Float) {
-        // 标题左侧的呼吸色条
-        RenderUtils.drawRoundedRect(
-            panelX + PAD, panelY + 23f, panelX + PAD + 3f, panelY + 43f,
-            fade(withAlpha(ACCENT, (150 + 80 * pulse).toInt())), 1.5f
-        )
-        Fonts.fontSemibold40.drawString("跨版本", panelX + PAD + 13f, panelY + 22f, fade(TEXT))
+    // ------------------------------------------------------------------ 头部
+
+    private fun drawHeader(mouseX: Int, mouseY: Int, hoverStep: Float) {
+        Fonts.fontSemibold40.drawString("跨版本", contentLeft, HEADER_TOP, fade(TEXT))
+        val titleW = Fonts.fontSemibold40.getStringWidth("跨版本").toFloat()
         Fonts.fontRegular30.drawString(
-            "让 1.8.9 客户端连接其他版本服务器", panelX + PAD + 13f, panelY + 47f, fade(TEXT_MUTED)
+            "让 1.8.9 客户端连接其它版本服务器", contentLeft, HEADER_TOP + 27f, fade(TEXT_MUTED)
         )
 
-        // 右上：Via 状态 + 刷新
+        // 标题右侧：Via 状态点 + 状态文字（窄屏只保留状态点）
         val (dotColor, rawStatus) = viaStatus()
-        val maxStatusW = refreshRect[0] - 14f - (panelX + PAD + 150f)
-        if (maxStatusW >= 70f) {
-            val status = fit(rawStatus, Fonts.fontRegular30, maxStatusW)
-            val statusW = Fonts.fontRegular30.getStringWidth(status).toFloat()
-            val statusX = refreshRect[0] - 12f - statusW
-            Fonts.fontRegular30.drawString(status, statusX, panelY + 26f, fade(TEXT_MUTED))
+        val statusX = contentLeft + titleW + 14f
+        val statusMaxW = refreshRect[0] - statusX - 16f
+        if (statusMaxW >= 76f) {
             RenderUtils.drawRoundedRect(
-                statusX - 12f, panelY + 29f, statusX - 7f, panelY + 34f, fade(dotColor), 2.5f
+                statusX, HEADER_TOP + 10f, statusX + 5f, HEADER_TOP + 15f, fade(dotColor), 2.5f
             )
-        } else {
-            // 窄屏只保留状态点，避免文字压到标题
-            RenderUtils.drawRoundedRect(
-                refreshRect[0] - 18f, panelY + 29f, refreshRect[0] - 13f, panelY + 34f, fade(dotColor), 2.5f
+            Fonts.fontRegular30.drawString(
+                fit(rawStatus, Fonts.fontRegular30, statusMaxW), statusX + 10f, HEADER_TOP + 8f, fade(TEXT_MUTED)
             )
         }
 
         refreshHover += ((if (hit(refreshRect, mouseX, mouseY)) 1f else 0f) - refreshHover) * hoverStep
-        val refreshFill = mix(0x14FFFFFF, 0x26FFFFFF, refreshHover)
-        RenderUtils.drawRoundedRect(
-            refreshRect[0], refreshRect[1], refreshRect[0] + refreshRect[2], refreshRect[1] + refreshRect[3],
-            fade(refreshFill), 6f
-        )
+        drawOutlineButton(refreshRect, refreshHover, false)
         Fonts.fontRegular30.drawCenteredString(
             "刷新", refreshRect[0] + refreshRect[2] / 2f,
             refreshRect[1] + (refreshRect[3] - Fonts.fontRegular30.height) / 2f + 1f,
-            fade(mix(TEXT_MUTED, TEXT, refreshHover))
+            fade(mix(TEXT_SOFT, TEXT, refreshHover))
         )
+
+        // 标题区与列表之间的细白分隔线
+        RenderUtils.drawRect(contentLeft, QUICK_TOP - 16f, contentRight, QUICK_TOP - 15f, fade(0x2AFFFFFF))
     }
 
-    private fun drawQuickEntries(choice: String, pulse: Float, mouseX: Int, mouseY: Int, hoverStep: Float) {
+    // ------------------------------------------------------------------ 快捷入口
+
+    private fun drawQuickEntries(choice: String, mouseX: Int, mouseY: Int, hoverStep: Float) {
         for (entry in quickEntries) {
             val hovered = hitEntry(entry, mouseX, mouseY, 0f)
             val hover = animate("q:" + entry.choice, hovered, hoverStep)
             val selected = entry.choice.equals(choice, ignoreCase = true)
 
-            val fill = when {
-                selected -> mix(0x18FFFFFF, withAlpha(ACCENT, (46 + 26 * pulse).toInt()), 1f)
-                else -> mix(0x12FFFFFF, 0x24FFFFFF, hover)
-            }
-            val y = entry.y
-            RenderUtils.drawRoundedRect(entry.x, y, entry.x + entry.w, y + QUICK_H, fade(fill), 8f)
+            drawOutlineButton(floatArrayOf(entry.x, entry.y, entry.w, QUICK_H), hover, selected)
+
+            val cy = entry.y + QUICK_H / 2f
+            // 左侧状态点：选中的实心，未选中的描边圆点
             if (selected) {
+                RenderUtils.drawRoundedRect(
+                    entry.x + 13f, cy - 2.5f, entry.x + 18f, cy + 2.5f, fade(TEXT), 2.5f
+                )
+            } else {
                 RenderUtils.drawRoundedBorder(
-                    entry.x, y, entry.x + entry.w, y + QUICK_H, 1f,
-                    fade(withAlpha(ACCENT, (120 + 70 * pulse).toInt())), 8f
+                    entry.x + 13f, cy - 3f, entry.x + 19f, cy + 3f, 1f,
+                    fade(withAlpha(0xFFFFFF, 120)), 3f
                 )
             }
-            RenderUtils.drawRoundedRect(
-                entry.x + 10f, y + QUICK_H / 2f - 2f, entry.x + 14f, y + QUICK_H / 2f + 2f,
-                fade(if (selected) ACCENT else mix(TEXT_MUTED, TEXT_SOFT, hover)), 2f
-            )
             Fonts.fontRegular30.drawString(
-                entry.label, entry.x + 20f, y + (QUICK_H - Fonts.fontRegular30.height) / 2f + 1f,
-                fade(if (selected) TEXT else mix(TEXT_MUTED, TEXT, 0.35f + hover * 0.65f))
+                entry.label, entry.x + 26f, cy - Fonts.fontRegular30.height / 2f + 1f,
+                fade(if (selected) TEXT else mix(TEXT_SOFT, TEXT, hover))
             )
             if (hovered) hoveredInfo = "${entry.label} · ${entry.detail}"
         }
@@ -313,7 +290,7 @@ class GuiViaVersions(private val prevGui: GuiScreen) : AbstractScreen() {
 
     // ------------------------------------------------------------------ 版本列表
 
-    private fun drawContent(choice: String, pulse: Float, mouseX: Int, mouseY: Int, hoverStep: Float) {
+    private fun drawContent(choice: String, mouseX: Int, mouseY: Int, hoverStep: Float) {
         if (sections.isEmpty()) {
             drawEmptyState()
             return
@@ -324,13 +301,14 @@ class GuiViaVersions(private val prevGui: GuiScreen) : AbstractScreen() {
 
         GL11.glEnable(GL11.GL_SCISSOR_TEST)
         try {
+            // 视口裁剪交给 scissor：所有版本（含半出界的）都照常绘制，由裁剪框切边，
+            // 不再按坐标提前 continue，避免滚动时胶囊在边界处"突然消失"。
             RenderUtils.makeScissorBox(
-                contentLeft - 4f, contentTop - 3f, contentRight + 10f, contentBottom + 2f
+                contentLeft - 4f, contentTop - 2f, contentRight + 10f, contentBottom + 2f
             )
 
             for (section in sections) {
                 val titleY = section.titleY - scroll
-                if (titleY + SECTION_TITLE_H < contentTop - 8f || titleY > contentBottom + 8f) continue
 
                 Fonts.fontSemibold35.drawString(section.title, contentLeft, titleY + 2f, fade(TEXT_SOFT))
                 val titleW = Fonts.fontSemibold35.getStringWidth(section.title).toFloat()
@@ -339,16 +317,15 @@ class GuiViaVersions(private val prevGui: GuiScreen) : AbstractScreen() {
                     countText, contentLeft + titleW + 8f, titleY + 5f, fade(TEXT_MUTED)
                 )
                 val lineX = contentLeft + titleW + 8f + Fonts.fontRegular30.getStringWidth(countText) + 10f
-                RenderUtils.drawRect(lineX, titleY + 10f, contentRight, titleY + 11f, fade(0x16FFFFFF))
+                RenderUtils.drawRect(lineX, titleY + 10f, contentRight, titleY + 11f, fade(0x1EFFFFFF))
 
                 for (entry in section.entries) {
                     val drawY = entry.y - scroll
-                    if (drawY + PILL_H < contentTop - 4f || drawY > contentBottom + 4f) continue
 
                     val hovered = inContent && hitEntry(entry, mouseX, mouseY, scroll)
                     val hover = animate(entry.choice, hovered, hoverStep)
                     val selected = entry.choice.equals(choice, ignoreCase = true)
-                    drawEntryPill(entry, drawY, hover, selected, pulse)
+                    drawEntryPill(entry, drawY, hover, selected)
                     if (hovered) hoveredInfo = "${entry.label} · ${entry.detail}"
                 }
             }
@@ -357,28 +334,10 @@ class GuiViaVersions(private val prevGui: GuiScreen) : AbstractScreen() {
         }
     }
 
-    private fun drawEntryPill(entry: Entry, drawY: Float, hover: Float, selected: Boolean, pulse: Float) {
-        val fill = if (selected) mix(0x18FFFFFF, withAlpha(ACCENT, (44 + 24 * pulse).toInt()), 1f)
-        else mix(0x10FFFFFF, 0x24FFFFFF, hover)
+    private fun drawEntryPill(entry: Entry, drawY: Float, hover: Float, selected: Boolean) {
+        drawOutlineButton(floatArrayOf(entry.x, drawY, entry.w, PILL_H), hover, selected)
 
-        RenderUtils.drawRoundedRect(entry.x, drawY, entry.x + entry.w, drawY + PILL_H, fade(fill), 7f)
-        if (selected) {
-            RenderUtils.drawRoundedBorder(
-                entry.x, drawY, entry.x + entry.w, drawY + PILL_H, 1f,
-                fade(withAlpha(ACCENT, (120 + 70 * pulse).toInt())), 7f
-            )
-            RenderUtils.drawRoundedRect(
-                entry.x + 3f, drawY + 7f, entry.x + 5f, drawY + PILL_H - 7f,
-                fade(withAlpha(ACCENT, 220)), 1f
-            )
-        } else if (hover > 0.02f) {
-            RenderUtils.drawRoundedBorder(
-                entry.x, drawY, entry.x + entry.w, drawY + PILL_H, 1f,
-                fade(withAlpha(0xFFFFFF, (26 * hover).toInt())), 7f
-            )
-        }
-
-        val color = if (selected) TEXT else mix(TEXT_MUTED, TEXT, 0.35f + hover * 0.65f)
+        val color = if (selected) TEXT else mix(TEXT_MUTED, TEXT, 0.4f + hover * 0.6f)
         val label = fit(entry.label, Fonts.fontRegular30, entry.w - 20f)
         Fonts.fontRegular30.drawString(
             label, entry.x + 10f, drawY + (PILL_H - Fonts.fontRegular30.height) / 2f + 1f, fade(color)
@@ -392,61 +351,50 @@ class GuiViaVersions(private val prevGui: GuiScreen) : AbstractScreen() {
             status.contains("加载") -> WARN_AMBER to "正在载入版本列表…"
             else -> FAIL_RED to status
         }
-        val centerX = panelX + panelW / 2f
-        mc.fontRendererObj.drawSplitString(
-            text, (contentLeft + 10f).toInt(), (contentTop + 30f).toInt(), (contentRight - contentLeft).toInt(),
-            fade(color)
-        )
+        Fonts.fontRegular30.drawString(text, contentLeft, contentTop + 18f, fade(color))
         if (status != null) {
-            Fonts.fontRegular30.drawCenteredString(
+            Fonts.fontRegular30.drawString(
                 "仍可使用上方「自动选择 / 1.8 原生」直接进入服务器",
-                centerX, contentBottom - 30f, fade(TEXT_MUTED)
+                contentLeft, contentTop + 42f, fade(TEXT_MUTED)
             )
         }
     }
 
     private fun drawScrollbar() {
         if (maxScroll <= 0.01f) return
-        val trackX = panelX + panelW - PAD + 1f
+        val trackX = contentRight + 8f
         val viewH = contentBottom - contentTop
         val thumbH = max(24f, viewH * viewH / max(contentHeight, 1f))
         val thumbY = contentTop + (viewH - thumbH) * (scroll / maxScroll)
 
-        RenderUtils.drawRoundedRect(trackX, contentTop, trackX + 3f, contentBottom, fade(0x1AFFFFFF), 1.5f)
+        RenderUtils.drawRoundedRect(trackX, contentTop, trackX + 3f, contentBottom, fade(0x24FFFFFF), 1.5f)
         RenderUtils.drawRoundedRect(
-            trackX, thumbY, trackX + 3f, thumbY + thumbH, fade(withAlpha(ACCENT, 150)), 1.5f
+            trackX, thumbY, trackX + 3f, thumbY + thumbH, fade(withAlpha(0xFFFFFF, 165)), 1.5f
         )
     }
 
     // ------------------------------------------------------------------ 底栏
 
     private fun drawFooter(mouseX: Int, mouseY: Int, hoverStep: Float) {
-        RenderUtils.drawRect(
-            contentLeft, contentBottom + 9f, contentRight, contentBottom + 10f, fade(0x16FFFFFF)
+        val footerY = backRect[1]
+        RenderUtils.drawRect(contentLeft, footerY - 12f, contentRight, footerY - 11f, fade(0x2AFFFFFF))
+
+        val textY = footerY + (backRect[3] - Fonts.fontRegular30.height) / 2f + 1f
+        Fonts.fontRegular30.drawString(
+            "当前版本：" + ViaUi.globalLabel(), contentLeft, textY, fade(TEXT_SOFT)
         )
 
-        val textY = backRect[1] + (backRect[3] - Fonts.fontRegular30.height) / 2f + 1f
-        val current = "当前版本：" + ViaUi.globalLabel()
-        Fonts.fontRegular30.drawString(current, contentLeft + 2f, textY, fade(TEXT_SOFT))
-
-        val hintRight = backRect[0] - 14f
-        val hintMaxW = max(hintRight - (contentLeft + 170f), 60f)
+        val hintRight = backRect[0] - 16f
         val hint = hoveredInfo ?: "点击切换 · 滚轮浏览 · Esc 返回"
+        val hintMaxW = max(hintRight - contentLeft - 200f, 60f)
+        val hintText = fit(hint, Fonts.fontRegular30, hintMaxW)
         Fonts.fontRegular30.drawString(
-            fit(hint, Fonts.fontRegular30, hintMaxW),
-            hintRight - Fonts.fontRegular30.getStringWidth(fit(hint, Fonts.fontRegular30, hintMaxW)),
-            textY, fade(if (hoveredInfo != null) TEXT_SOFT else TEXT_MUTED)
+            hintText, hintRight - Fonts.fontRegular30.getStringWidth(hintText), textY,
+            fade(if (hoveredInfo != null) TEXT_SOFT else TEXT_MUTED)
         )
 
         backHover += ((if (hit(backRect, mouseX, mouseY)) 1f else 0f) - backHover) * hoverStep
-        RenderUtils.drawRoundedRect(
-            backRect[0], backRect[1], backRect[0] + backRect[2], backRect[1] + backRect[3],
-            fade(mix(0x18FFFFFF, 0x2EFFFFFF, backHover)), 7f
-        )
-        RenderUtils.drawRoundedBorder(
-            backRect[0], backRect[1], backRect[0] + backRect[2], backRect[1] + backRect[3], 1f,
-            fade(withAlpha(0xFFFFFF, (26 + 44 * backHover).toInt())), 7f
-        )
+        drawOutlineButton(backRect, backHover, false)
         Fonts.fontRegular30.drawCenteredString(
             "返回", backRect[0] + backRect[2] / 2f,
             backRect[1] + (backRect[3] - Fonts.fontRegular30.height) / 2f + 1f,
@@ -471,6 +419,7 @@ class GuiViaVersions(private val prevGui: GuiScreen) : AbstractScreen() {
                 return
             }
             if (hit(refreshRect, mouseX, mouseY)) {
+                layout()
                 rebuild()
                 return
             }
@@ -509,6 +458,28 @@ class GuiViaVersions(private val prevGui: GuiScreen) : AbstractScreen() {
     }
 
     // ------------------------------------------------------------------ 工具
+
+    /**
+     * 统一的 2px 白色描边按钮：深色半透明底（透出整屏背景模糊，形成更深的毛玻璃按钮），
+     * 悬停/选中只提升底色深度与描边亮度。
+     */
+    private fun drawOutlineButton(rect: FloatArray, hover: Float, selected: Boolean) {
+        val x = rect[0]
+        val y = rect[1]
+        val w = rect[2]
+        val h = rect[3]
+
+        val fill = when {
+            selected -> 0x66000000
+            else -> mix(0x3D000000, 0x59000000, hover)
+        }
+        RenderUtils.drawRoundedRect(x, y, x + w, y + h, fade(fill), RADIUS)
+
+        val borderAlpha = if (selected) 235 else (92 + 120 * hover).toInt().coerceIn(0, 255)
+        RenderUtils.drawRoundedBorder(
+            x, y, x + w, y + h, BORDER, fade(withAlpha(0xFFFFFF, borderAlpha)), RADIUS
+        )
+    }
 
     private fun viaStatus(): Pair<Int, String> {
         val status = ViaUi.status()

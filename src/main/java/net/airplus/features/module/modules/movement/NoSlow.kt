@@ -251,7 +251,14 @@ object NoSlow : Module("NoSlow", Category.MOVEMENT, gameDetecting = false) {
         val visionBow = visionHeldItem is ItemBow && bowPacket == "Vision" && (player.isUsingItem || useKeyHeld)
 
         if (visionSword || visionConsume || visionBow) {
-            if ((packet is C08PacketPlayerBlockPlacement && packet.placedBlockDirection == 255) ||
+            // 只吞「本次视觉隐藏的那件手持物品」的使用包。Gapple / AutoArmor 等模块会直发
+            // C08（stack 是金苹果等，而不是手里的剑），无条件取消会把它们静默掉，
+            // 服务端永远收不到使用物品包（表现为完全吃不到苹果）。
+            val hidesHeldUse = packet is C08PacketPlayerBlockPlacement &&
+                packet.placedBlockDirection == 255 &&
+                (packet.stack?.item == null || packet.stack.item == visionHeldItem)
+
+            if (hidesHeldUse ||
                 (packet is C07PacketPlayerDigging && packet.status == RELEASE_USE_ITEM)) {
                 event.cancelEvent()
                 return@handler

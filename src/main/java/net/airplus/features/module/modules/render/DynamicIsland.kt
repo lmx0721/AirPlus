@@ -78,6 +78,7 @@ object DynamicIsland : MinecraftInstance {
     private val animSpeed get() = Island.dynamicAnimSpeed
     private val orbitSpeed get() = Island.dynamicOrbitSpeed
     private val trailLength get() = Island.dynamicTrailLength
+    private val dotSize get() = Island.dynamicDotSize
 
     private val customIP get() = Island.customip
     private val ipText get() = Island.ip
@@ -1016,12 +1017,12 @@ object DynamicIsland : MinecraftInstance {
         if (trailPoints.size >= 2 && trailPathLength() > 2F) {
             drawTrailRibbon(trailPoints, color)
         }
-        // 圆点主体（外发光 + 实心），替代原箭头
-        val radius = if (screen == Screen.NOTIFY) 3.0F else 4.0F
+        // 圆点主体（外发光 + 实心），替代原箭头；尺寸由 Island 的 Dot-Size 控制
+        val radius = dotSize * (if (screen == Screen.NOTIFY) 0.75F else 1F)
         drawDot(arrowX, arrowY, radius, color)
         if (screen == Screen.SCAFFOLD) {
             // 落点在进度条上时补一个柔光点，强化「插入」感
-            drawCircleFilled(arrowX, arrowY, 2.0F, fade(color, 0.65F))
+            drawCircleFilled(arrowX, arrowY, dotSize * 0.5F, fade(color, 0.65F))
         }
     }
 
@@ -1085,7 +1086,8 @@ object DynamicIsland : MinecraftInstance {
             val nx = -ty
             val ny = tx
             val t = if (points.size <= 1) 1F else i.toFloat() / (points.size - 1F)
-            val halfWidth = (0.3F + 2.0F * t) * widthScale
+            // 拖尾宽度跟随 Dot-Size 缩放，小球变大时拖尾同步变粗
+            val halfWidth = (0.3F + 2.0F * t) * widthScale * (dotSize / 4F)
             val taper = Math.pow(t.toDouble(), 1.25).toFloat()
             val alpha = (205F * taper / 255F).coerceIn(0F, 1F) * alphaScale
 
