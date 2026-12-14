@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/knowledge_book"
+    "layer0": "airplus:modern/knowledge_book"
   },
   "display": {
     "thirdperson": {

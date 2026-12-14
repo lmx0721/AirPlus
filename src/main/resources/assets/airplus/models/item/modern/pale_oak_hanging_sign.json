@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/pale_oak_hanging_sign"
+    "layer0": "airplus:modern/pale_oak_hanging_sign"
   },
   "display": {
     "thirdperson": {

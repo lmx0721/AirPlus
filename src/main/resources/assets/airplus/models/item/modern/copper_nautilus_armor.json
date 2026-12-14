@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/copper_nautilus_armor"
+    "layer0": "airplus:modern/copper_nautilus_armor"
   },
   "display": {
     "thirdperson": {

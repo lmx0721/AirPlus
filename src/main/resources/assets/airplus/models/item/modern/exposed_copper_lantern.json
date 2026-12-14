@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/exposed_copper_lantern"
+    "layer0": "airplus:modern/exposed_copper_lantern"
   },
   "display": {
     "thirdperson": {

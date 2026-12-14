@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/crossbow_standby"
+    "layer0": "airplus:modern/crossbow_standby"
   },
   "display": {
     "firstperson": {

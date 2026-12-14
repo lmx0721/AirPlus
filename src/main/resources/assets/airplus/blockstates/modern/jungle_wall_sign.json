@@ -1,1 +1,1 @@
-{"variants":{"facing=east":{"model":"bettermyau:modern/jungle_wall_sign","y":270},"facing=north":{"model":"bettermyau:modern/jungle_wall_sign","y":180},"facing=south":{"model":"bettermyau:modern/jungle_wall_sign"},"facing=west":{"model":"bettermyau:modern/jungle_wall_sign","y":90}}}
+{"variants":{"facing=east":{"model":"airplus:modern/jungle_wall_sign","y":270},"facing=north":{"model":"airplus:modern/jungle_wall_sign","y":180},"facing=south":{"model":"airplus:modern/jungle_wall_sign"},"facing=west":{"model":"airplus:modern/jungle_wall_sign","y":90}}}

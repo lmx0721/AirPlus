@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/sea_pickle"
+    "layer0": "airplus:modern/sea_pickle"
   },
   "display": {
     "thirdperson": {

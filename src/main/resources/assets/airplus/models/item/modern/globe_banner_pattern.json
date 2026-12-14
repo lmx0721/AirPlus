@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/globe_banner_pattern"
+    "layer0": "airplus:modern/globe_banner_pattern"
   },
   "display": {
     "thirdperson": {

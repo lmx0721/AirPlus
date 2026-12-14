@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/axolotl_bucket"
+    "layer0": "airplus:modern/axolotl_bucket"
   },
   "display": {
     "thirdperson": {

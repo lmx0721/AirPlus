@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/blocks/twisting_vines_plant"
+    "layer0": "airplus:modern/blocks/twisting_vines_plant"
   },
   "display": {
     "thirdperson": {

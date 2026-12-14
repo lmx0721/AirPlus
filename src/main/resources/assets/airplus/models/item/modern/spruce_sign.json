@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/spruce_sign"
+    "layer0": "airplus:modern/spruce_sign"
   },
   "display": {
     "thirdperson": {

@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/blocks/soul_torch"
+    "layer0": "airplus:modern/blocks/soul_torch"
   },
   "display": {
     "thirdperson": {

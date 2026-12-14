@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/blocks/frogspawn"
+    "layer0": "airplus:modern/blocks/frogspawn"
   },
   "display": {
     "thirdperson": {

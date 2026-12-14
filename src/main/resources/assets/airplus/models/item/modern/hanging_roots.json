@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/blocks/hanging_roots"
+    "layer0": "airplus:modern/blocks/hanging_roots"
   },
   "display": {
     "thirdperson": {

@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/golden_nautilus_armor"
+    "layer0": "airplus:modern/golden_nautilus_armor"
   },
   "display": {
     "thirdperson": {

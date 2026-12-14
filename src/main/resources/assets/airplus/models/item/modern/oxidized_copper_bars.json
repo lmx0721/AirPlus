@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/blocks/oxidized_copper_bars"
+    "layer0": "airplus:modern/blocks/oxidized_copper_bars"
   },
   "display": {
     "thirdperson": {

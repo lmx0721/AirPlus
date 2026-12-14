@@ -15,10 +15,12 @@ import net.minecraft.client.gui.GuiScreen;
 import net.minecraft.client.gui.ScaledResolution;
 import net.minecraft.client.multiplayer.GuiConnecting;
 import net.minecraft.client.multiplayer.ServerData;
+import net.minecraft.network.NetworkManager;
 import net.minecraftforge.fml.relauncher.Side;
 import net.minecraftforge.fml.relauncher.SideOnly;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Overwrite;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
@@ -27,6 +29,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(GuiConnecting.class)
 @SideOnly(Side.CLIENT)
 public abstract class MixinGuiConnecting extends GuiScreen {
+
+    @Shadow private NetworkManager networkManager;
 
     @Inject(method = "connect", at = @At("HEAD"))
     private void headConnect(final String ip, final int port, CallbackInfo callbackInfo) {
@@ -66,6 +70,14 @@ public abstract class MixinGuiConnecting extends GuiScreen {
 
         Fonts.fontSemibold40.drawCenteredString("Connecting to", scaledResolution.getScaledWidth() / 2f, scaledResolution.getScaledHeight() / 4f + 110, 0xFFFFFF, true);
         Fonts.fontSemibold35.drawCenteredString(ip, scaledResolution.getScaledWidth() / 2f, scaledResolution.getScaledHeight() / 4f + 120, 0x5281FB, true);
+
+        // 跨版本：显示正在使用的目标版本（或在等 Via 加载 / 探测服务器版本）。
+        String viaStage = ViaHooks.loginStage(networkManager);
+        if (viaStage == null) viaStage = ViaHooks.connectingStage();
+        if (viaStage == null || viaStage.isEmpty()) viaStage = ViaHooks.connectingLine(networkManager != null);
+        if (viaStage != null && !viaStage.isEmpty()) {
+            Fonts.fontSemibold35.drawCenteredString(viaStage, scaledResolution.getScaledWidth() / 2f, scaledResolution.getScaledHeight() / 4f + 135, 0xAAAAAA, true);
+        }
 
         super.drawScreen(mouseX, mouseY, partialTicks);
     }

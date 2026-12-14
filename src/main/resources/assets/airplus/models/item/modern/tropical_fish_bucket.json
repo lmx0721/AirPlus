@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/tropical_fish_bucket"
+    "layer0": "airplus:modern/tropical_fish_bucket"
   },
   "display": {
     "thirdperson": {

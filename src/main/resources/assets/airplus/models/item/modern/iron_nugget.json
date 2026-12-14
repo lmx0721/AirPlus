@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/iron_nugget"
+    "layer0": "airplus:modern/iron_nugget"
   },
   "display": {
     "thirdperson": {

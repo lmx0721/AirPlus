@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/ominous_trial_key"
+    "layer0": "airplus:modern/ominous_trial_key"
   },
   "display": {
     "thirdperson": {

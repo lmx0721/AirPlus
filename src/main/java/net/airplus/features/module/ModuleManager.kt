@@ -139,6 +139,7 @@ object ModuleManager : Listenable, Collection<Module> by MODULE_REGISTRY {
             HUD,
             HUDEdit,
             Health,
+            HeypixelVIP8,
             Island,
             HighJump,
             HitBox,

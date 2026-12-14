@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/skull_pottery_sherd"
+    "layer0": "airplus:modern/skull_pottery_sherd"
   },
   "display": {
     "thirdperson": {

@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/firefly_bush"
+    "layer0": "airplus:modern/firefly_bush"
   },
   "display": {
     "thirdperson": {

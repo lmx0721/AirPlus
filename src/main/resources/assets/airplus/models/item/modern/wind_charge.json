@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/wind_charge"
+    "layer0": "airplus:modern/wind_charge"
   },
   "display": {
     "thirdperson": {

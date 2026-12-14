@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/blocks/cherry_sapling"
+    "layer0": "airplus:modern/blocks/cherry_sapling"
   },
   "display": {
     "thirdperson": {

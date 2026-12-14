@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/elytra"
+    "layer0": "airplus:modern/elytra"
   },
   "display": {
     "thirdperson": {

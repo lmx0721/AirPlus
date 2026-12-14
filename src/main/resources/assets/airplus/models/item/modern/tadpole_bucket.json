@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/tadpole_bucket"
+    "layer0": "airplus:modern/tadpole_bucket"
   },
   "display": {
     "thirdperson": {

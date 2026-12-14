@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/echo_shard"
+    "layer0": "airplus:modern/echo_shard"
   },
   "display": {
     "thirdperson": {

@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/leaf_litter"
+    "layer0": "airplus:modern/leaf_litter"
   },
   "display": {
     "thirdperson": {

@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/suspicious_stew"
+    "layer0": "airplus:modern/suspicious_stew"
   },
   "display": {
     "thirdperson": {

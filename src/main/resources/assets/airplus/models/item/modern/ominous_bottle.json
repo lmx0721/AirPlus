@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/ominous_bottle"
+    "layer0": "airplus:modern/ominous_bottle"
   },
   "display": {
     "thirdperson": {

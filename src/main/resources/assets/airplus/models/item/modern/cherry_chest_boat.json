@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/cherry_chest_boat"
+    "layer0": "airplus:modern/cherry_chest_boat"
   },
   "display": {
     "thirdperson": {

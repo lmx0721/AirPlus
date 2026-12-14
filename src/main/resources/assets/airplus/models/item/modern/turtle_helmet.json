@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/turtle_helmet"
+    "layer0": "airplus:modern/turtle_helmet"
   },
   "display": {
     "thirdperson": {

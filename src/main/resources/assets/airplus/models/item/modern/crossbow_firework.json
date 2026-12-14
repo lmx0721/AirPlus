@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/crossbow_firework"
+    "layer0": "airplus:modern/crossbow_firework"
   },
   "display": {
     "firstperson": {

@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/nautilus_shell"
+    "layer0": "airplus:modern/nautilus_shell"
   },
   "display": {
     "thirdperson": {

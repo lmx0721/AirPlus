@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/raw_copper"
+    "layer0": "airplus:modern/raw_copper"
   },
   "display": {
     "thirdperson": {

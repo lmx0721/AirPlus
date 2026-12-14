@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/stone_spear"
+    "layer0": "airplus:modern/stone_spear"
   },
   "display": {
     "thirdperson": {

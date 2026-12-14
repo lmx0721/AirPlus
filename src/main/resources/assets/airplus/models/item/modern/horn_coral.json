@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/blocks/horn_coral"
+    "layer0": "airplus:modern/blocks/horn_coral"
   },
   "display": {
     "thirdperson": {

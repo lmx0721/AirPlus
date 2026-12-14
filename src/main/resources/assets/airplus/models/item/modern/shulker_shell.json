@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/shulker_shell"
+    "layer0": "airplus:modern/shulker_shell"
   },
   "display": {
     "thirdperson": {

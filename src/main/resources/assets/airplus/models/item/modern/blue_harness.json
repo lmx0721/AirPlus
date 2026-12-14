@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/blue_harness"
+    "layer0": "airplus:modern/blue_harness"
   },
   "display": {
     "thirdperson": {

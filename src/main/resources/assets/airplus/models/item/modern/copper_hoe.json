@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/copper_hoe"
+    "layer0": "airplus:modern/copper_hoe"
   },
   "display": {
     "thirdperson": {

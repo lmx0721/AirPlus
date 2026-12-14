@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/copper_leggings"
+    "layer0": "airplus:modern/copper_leggings"
   },
   "display": {
     "thirdperson": {

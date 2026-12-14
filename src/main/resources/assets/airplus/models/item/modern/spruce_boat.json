@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/spruce_boat"
+    "layer0": "airplus:modern/spruce_boat"
   },
   "display": {
     "thirdperson": {

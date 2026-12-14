@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/copper_pickaxe"
+    "layer0": "airplus:modern/copper_pickaxe"
   },
   "display": {
     "thirdperson": {

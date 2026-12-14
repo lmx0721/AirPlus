@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/netherite_pickaxe"
+    "layer0": "airplus:modern/netherite_pickaxe"
   },
   "display": {
     "thirdperson": {

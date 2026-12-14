@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/blocks/medium_amethyst_bud"
+    "layer0": "airplus:modern/blocks/medium_amethyst_bud"
   },
   "display": {
     "thirdperson": {

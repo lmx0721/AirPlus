@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/heart_of_the_sea"
+    "layer0": "airplus:modern/heart_of_the_sea"
   },
   "display": {
     "thirdperson": {

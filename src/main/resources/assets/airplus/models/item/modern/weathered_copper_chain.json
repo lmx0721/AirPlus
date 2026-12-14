@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/weathered_copper_chain"
+    "layer0": "airplus:modern/weathered_copper_chain"
   },
   "display": {
     "thirdperson": {

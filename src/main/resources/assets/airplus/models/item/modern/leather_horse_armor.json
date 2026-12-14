@@ -1,8 +1,8 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/leather_horse_armor",
-    "layer1": "bettermyau:modern/leather_horse_armor_overlay"
+    "layer0": "airplus:modern/leather_horse_armor",
+    "layer1": "airplus:modern/leather_horse_armor_overlay"
   },
   "display": {
     "thirdperson": {

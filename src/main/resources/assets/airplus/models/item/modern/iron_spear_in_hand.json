@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/iron_spear_in_hand"
+    "layer0": "airplus:modern/iron_spear_in_hand"
   },
   "display": {
     "firstperson": {

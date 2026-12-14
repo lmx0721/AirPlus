@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/netherite_chestplate"
+    "layer0": "airplus:modern/netherite_chestplate"
   },
   "display": {
     "thirdperson": {

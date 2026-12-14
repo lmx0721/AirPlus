@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/totem_of_undying"
+    "layer0": "airplus:modern/totem_of_undying"
   },
   "display": {
     "thirdperson": {

@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/chorus_fruit"
+    "layer0": "airplus:modern/chorus_fruit"
   },
   "display": {
     "thirdperson": {

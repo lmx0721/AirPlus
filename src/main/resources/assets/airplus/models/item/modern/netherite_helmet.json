@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/netherite_helmet"
+    "layer0": "airplus:modern/netherite_helmet"
   },
   "display": {
     "thirdperson": {

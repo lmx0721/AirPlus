@@ -9,6 +9,7 @@ import net.airplus.features.command.CommandManager;
 import net.airplus.file.FileManager;
 import net.airplus.ui.font.AWTFontRenderer;
 import net.airplus.utils.render.RenderUtils;
+import net.airplus.via.ViaHooks;
 import net.minecraft.client.gui.Gui;
 import net.minecraft.client.gui.GuiChat;
 import net.minecraft.client.gui.GuiTextField;
@@ -47,6 +48,8 @@ public abstract class MixinGuiChat extends MixinGuiScreen {
     private void init(CallbackInfo callbackInfo) {
         inputField.yPosition = height + 1;
         yPosOfInputField = inputField.yPosition;
+        // 跨版本：1.11+ 服务端一条聊天消息可到 256 字符。
+        inputField.setMaxStringLength(ViaHooks.chatLimit(100));
     }
 
     @Inject(method = "keyTyped", at = @At("RETURN"))

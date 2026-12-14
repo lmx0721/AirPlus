@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/blocks/crimson_roots"
+    "layer0": "airplus:modern/blocks/crimson_roots"
   },
   "display": {
     "thirdperson": {

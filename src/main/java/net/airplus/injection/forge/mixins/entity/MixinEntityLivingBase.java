@@ -221,10 +221,14 @@ public abstract class MixinEntityLivingBase extends MixinEntity {
      * 与 1.12.2 服务器判定保持一致。
      * 同时承担 Via 移动物理模式（按轴/水平向量）的阈值选择：同一常量只能有一个
      * @ModifyConstant，分散到两个 mixin 会被判定为冲突并导致注入失败。
+     * 原生 Via 已翻译的连接必须优先，否则 1.21.5+（水平向量判定）会被 PacketFix 的
+     * 0.003 全局短路，凭空多出一条按轴归零，产生额外的位置偏差。
      */
     @ModifyConstant(method = "onLivingUpdate", constant = @Constant(doubleValue = 0.005D), allow = 3)
     private double packetFix$minimumMotion(double constant) {
+        int mode = ViaHooks.nativeMovementPhysicsMode((EntityLivingBase) (Object) this);
+        if (mode != ViaModernMovementPhysics.LEGACY) return ViaModernMovementPhysics.threshold(mode, constant);
         if (ViaMCP.isReady() && ViaLoadingBase.getInstance().getTargetVersion().isNewerThanOrEqualTo(ProtocolVersion.v1_12_2)) return 0.003D;
-        return ViaModernMovementPhysics.threshold(ViaHooks.nativeMovementPhysicsMode((EntityLivingBase) (Object) this), constant);
+        return constant;
     }
 }

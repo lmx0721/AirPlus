@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/amethyst_shard"
+    "layer0": "airplus:modern/amethyst_shard"
   },
   "display": {
     "thirdperson": {

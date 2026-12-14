@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/diamond_spear"
+    "layer0": "airplus:modern/diamond_spear"
   },
   "display": {
     "thirdperson": {

@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/pufferfish_bucket"
+    "layer0": "airplus:modern/pufferfish_bucket"
   },
   "display": {
     "thirdperson": {

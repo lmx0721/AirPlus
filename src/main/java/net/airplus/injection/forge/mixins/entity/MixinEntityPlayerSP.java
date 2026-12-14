@@ -34,16 +34,10 @@ import net.airplus.via.ViaElytraState;
 import net.airplus.via.ViaHooks;
 import net.airplus.via.ViaModernSwimmingState;
 import net.minecraft.block.Block;
-import net.minecraft.block.BlockFence;
-import net.minecraft.block.BlockFenceGate;
-import net.minecraft.block.BlockWall;
-import net.minecraft.block.material.Material;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.audio.PositionedSoundRecord;
 import net.minecraft.client.entity.EntityPlayerSP;
 import net.minecraft.client.network.NetHandlerPlayClient;
-import net.minecraft.crash.CrashReport;
-import net.minecraft.crash.CrashReportCategory;
 import net.minecraft.entity.Entity;
 import net.minecraft.init.Blocks;
 import net.minecraft.item.ItemSword;
@@ -215,7 +209,11 @@ public abstract class MixinEntityPlayerSP extends MixinAbstractClientPlayer {
             double zDiff = motionEvent.getZ() - lastReportedPosZ;
             double yawDiff = yaw - this.lastReportedYaw;
             double pitchDiff = pitch - this.lastReportedPitch;
-            boolean moved = xDiff * xDiff + yDiff * yDiff + zDiff * zDiff > 9.0E-4 || positionUpdateTicks >= 20;
+            // 本方是回调重写，原版方法体（也就是 via MixinEntityPlayerSPVia 的 @ModifyConstant 注入点）
+            // 被 ci.cancel() 掉不会执行，阈值与提醒周期必须在这里自己取，否则高版本连接（>=1.21.2）
+            // 仍是 1.8 的 9.0E-4 / 20 tick —— 跳跃最高点那种几毫米的位移不会发包，服务端预测对不上而被拉回。
+            boolean moved = xDiff * xDiff + yDiff * yDiff + zDiff * zDiff > ViaHooks.nativePositionThreshold(9.0E-4)
+                    || positionUpdateTicks >= ViaHooks.nativeReminderTicks(20);
             boolean rotated = !FreeCam.INSTANCE.shouldDisableRotations() && (yawDiff != 0 || pitchDiff != 0);
 
             // Scaffold OnTick 回正包：本 tick 拆成「瞄准旋转包 → C08 放置 → 真实视角包」，
@@ -487,7 +485,9 @@ public abstract class MixinEntityPlayerSP extends MixinAbstractClientPlayer {
         final Sprint sprint = Sprint.INSTANCE;
 
         boolean flag3 = (float) getFoodStats().getFoodLevel() > 6F || capabilities.allowFlying;
-        if (onGround && !flag1 && !flag2 && movementInput.moveForward >= f && !isSprinting() && flag3 && !isUsingItem() && !isPotionActive(Potion.blindness)) {
+        // 跨版本：使用物品是否会阻止起跑由 Via 决定（高版本的长矛等物品可以边用边跑）。
+        final boolean usingPreventsSprint = ViaHooks.usingPreventsSprint((EntityPlayerSP) (Object) this);
+        if (onGround && !flag1 && !flag2 && movementInput.moveForward >= f && !isSprinting() && flag3 && !usingPreventsSprint && !isPotionActive(Potion.blindness)) {
             if (sprintToggleTimer <= 0 && !mc.gameSettings.keyBindSprint.isKeyDown()) {
                 sprintToggleTimer = 7;
             } else {
@@ -495,7 +495,7 @@ public abstract class MixinEntityPlayerSP extends MixinAbstractClientPlayer {
             }
         }
 
-        if (!isSprinting() && movementInput.moveForward >= f && flag3 && (noSlow.handleEvents() || !isUsingItem()) && !isPotionActive(Potion.blindness) && mc.gameSettings.keyBindSprint.isKeyDown()) {
+        if (!isSprinting() && movementInput.moveForward >= f && flag3 && (noSlow.handleEvents() || !usingPreventsSprint) && !isPotionActive(Potion.blindness) && mc.gameSettings.keyBindSprint.isKeyDown()) {
             setSprinting(true);
         }
 
@@ -604,297 +604,78 @@ public abstract class MixinEntityPlayerSP extends MixinAbstractClientPlayer {
 
         if (moveEvent.isCancelled()) return;
 
-        x = moveEvent.getX();
-        y = moveEvent.getY();
-        z = moveEvent.getZ();
+        StepEvent stepEvent = new StepEvent(stepHeight);
+        EventManager.INSTANCE.call(stepEvent);
 
-        if (noClip) {
-            setEntityBoundingBox(getEntityBoundingBox().offset(x, y, z));
-            posX = (getEntityBoundingBox().minX + getEntityBoundingBox().maxX) / 2;
-            posY = getEntityBoundingBox().minY;
-            posZ = (getEntityBoundingBox().minZ + getEntityBoundingBox().maxZ) / 2;
-        } else {
-            worldObj.theProfiler.startSection("move");
-            double d0 = posX;
-            double d1 = posY;
-            double d2 = posZ;
+        final double moveY = moveEvent.getY();
+        final double startY = getEntityBoundingBox().minY;
+        final boolean startedOnGround = onGround;
+        final float nativeStepHeight = stepHeight;
+        stepHeight = stepEvent.getStepHeight();
 
-            if (isInWeb) {
-                isInWeb = false;
-                x *= 0.25;
-                y *= 0.05000000074505806;
-                z *= 0.25;
-                motionX = 0;
-                motionY = 0;
-                motionZ = 0;
-            }
+        double moveX = moveEvent.getX();
+        double moveZ = moveEvent.getZ();
+        final Entity self = (Entity) (Object) this;
 
-            double d3 = x;
-            double d4 = y;
-            double d5 = z;
-            boolean flag = onGround && isSneaking();
+        if (moveEvent.isSafeWalk()) {
+            // SafeWalk 仍在这里完成「原地收缩」：收缩到仍踩在支撑方块上的最大位移。收缩后原生贴边
+            // 判定不会再动它（支撑已存在时原版的收缩循环会立即退出），因此不会重复收缩。
+            double d6 = 0.05D;
 
-            if (flag || moveEvent.isSafeWalk()) {
-                double d6;
-
-                //noinspection ConstantConditions
-                for (d6 = 0.05; x != 0 && worldObj.getCollidingBoundingBoxes((Entity) (Object) this, getEntityBoundingBox().offset(x, -1, 0)).isEmpty(); d3 = x) {
-                    if (x < d6 && x >= -d6) {
-                        x = 0;
-                    } else if (x > 0) {
-                        x -= d6;
-                    } else {
-                        x += d6;
-                    }
-                }
-
-                //noinspection ConstantConditions
-                for (; z != 0 && worldObj.getCollidingBoundingBoxes((Entity) (Object) this, getEntityBoundingBox().offset(0, -1, z)).isEmpty(); d5 = z) {
-                    if (z < d6 && z >= -d6) {
-                        z = 0;
-                    } else if (z > 0) {
-                        z -= d6;
-                    } else {
-                        z += d6;
-                    }
-                }
-
-                //noinspection ConstantConditions
-                for (; x != 0 && z != 0 && worldObj.getCollidingBoundingBoxes((Entity) (Object) this, getEntityBoundingBox().offset(x, -1, z)).isEmpty(); d5 = z) {
-                    if (x < d6 && x >= -d6) {
-                        x = 0;
-                    } else if (x > 0) {
-                        x -= d6;
-                    } else {
-                        x += d6;
-                    }
-
-                    d3 = x;
-
-                    if (z < d6 && z >= -d6) {
-                        z = 0;
-                    } else if (z > 0) {
-                        z -= d6;
-                    } else {
-                        z += d6;
-                    }
+            //noinspection ConstantConditions
+            for (; moveX != 0.0D && worldObj.getCollidingBoundingBoxes(self, getEntityBoundingBox().offset(moveX, -1, 0)).isEmpty(); ) {
+                if (moveX < d6 && moveX >= -d6) {
+                    moveX = 0.0D;
+                } else if (moveX > 0.0D) {
+                    moveX -= d6;
+                } else {
+                    moveX += d6;
                 }
             }
 
             //noinspection ConstantConditions
-            List<AxisAlignedBB> list1 = worldObj.getCollidingBoundingBoxes((Entity) (Object) this, getEntityBoundingBox().addCoord(x, y, z));
-            AxisAlignedBB axisalignedbb = getEntityBoundingBox();
-
-            for (AxisAlignedBB axisalignedbb1 : list1) {
-                y = axisalignedbb1.calculateYOffset(getEntityBoundingBox(), y);
-            }
-
-            setEntityBoundingBox(getEntityBoundingBox().offset(0, y, 0));
-            boolean flag1 = onGround || d4 != y && d4 < 0;
-
-            for (AxisAlignedBB axisalignedbb2 : list1) {
-                x = axisalignedbb2.calculateXOffset(getEntityBoundingBox(), x);
-            }
-
-            setEntityBoundingBox(getEntityBoundingBox().offset(x, 0, 0));
-
-            for (AxisAlignedBB axisalignedbb13 : list1) {
-                z = axisalignedbb13.calculateZOffset(getEntityBoundingBox(), z);
-            }
-
-            setEntityBoundingBox(getEntityBoundingBox().offset(0, 0, z));
-
-            if (stepHeight > 0f && flag1 && (d3 != x || d5 != z)) {
-                StepEvent stepEvent = new StepEvent(stepHeight);
-                EventManager.INSTANCE.call(stepEvent);
-                double d11 = x;
-                double d7 = y;
-                double d8 = z;
-                AxisAlignedBB axisalignedbb3 = getEntityBoundingBox();
-                setEntityBoundingBox(axisalignedbb);
-                y = stepEvent.getStepHeight();
-                //noinspection ConstantConditions
-                List<AxisAlignedBB> list = worldObj.getCollidingBoundingBoxes((Entity) (Object) this, getEntityBoundingBox().addCoord(d3, y, d5));
-                AxisAlignedBB axisalignedbb4 = getEntityBoundingBox();
-                AxisAlignedBB axisalignedbb5 = axisalignedbb4.addCoord(d3, 0, d5);
-                double d9 = y;
-
-                for (AxisAlignedBB axisalignedbb6 : list) {
-                    d9 = axisalignedbb6.calculateYOffset(axisalignedbb5, d9);
-                }
-
-                axisalignedbb4 = axisalignedbb4.offset(0, d9, 0);
-                double d15 = d3;
-
-                for (AxisAlignedBB axisalignedbb7 : list) {
-                    d15 = axisalignedbb7.calculateXOffset(axisalignedbb4, d15);
-                }
-
-                axisalignedbb4 = axisalignedbb4.offset(d15, 0, 0);
-                double d16 = d5;
-
-                for (AxisAlignedBB axisalignedbb8 : list) {
-                    d16 = axisalignedbb8.calculateZOffset(axisalignedbb4, d16);
-                }
-
-                axisalignedbb4 = axisalignedbb4.offset(0, 0, d16);
-                AxisAlignedBB axisalignedbb14 = getEntityBoundingBox();
-                double d17 = y;
-
-                for (AxisAlignedBB axisalignedbb9 : list) {
-                    d17 = axisalignedbb9.calculateYOffset(axisalignedbb14, d17);
-                }
-
-                axisalignedbb14 = axisalignedbb14.offset(0, d17, 0);
-                double d18 = d3;
-
-                for (AxisAlignedBB axisalignedbb10 : list) {
-                    d18 = axisalignedbb10.calculateXOffset(axisalignedbb14, d18);
-                }
-
-                axisalignedbb14 = axisalignedbb14.offset(d18, 0, 0);
-                double d19 = d5;
-
-                for (AxisAlignedBB axisalignedbb11 : list) {
-                    d19 = axisalignedbb11.calculateZOffset(axisalignedbb14, d19);
-                }
-
-                axisalignedbb14 = axisalignedbb14.offset(0, 0, d19);
-                double d20 = d15 * d15 + d16 * d16;
-                double d10 = d18 * d18 + d19 * d19;
-
-                if (d20 > d10) {
-                    x = d15;
-                    z = d16;
-                    y = -d9;
-                    setEntityBoundingBox(axisalignedbb4);
+            for (; moveZ != 0.0D && worldObj.getCollidingBoundingBoxes(self, getEntityBoundingBox().offset(0, -1, moveZ)).isEmpty(); ) {
+                if (moveZ < d6 && moveZ >= -d6) {
+                    moveZ = 0.0D;
+                } else if (moveZ > 0.0D) {
+                    moveZ -= d6;
                 } else {
-                    x = d18;
-                    z = d19;
-                    y = -d17;
-                    setEntityBoundingBox(axisalignedbb14);
+                    moveZ += d6;
                 }
+            }
 
-                for (AxisAlignedBB axisalignedbb12 : list) {
-                    y = axisalignedbb12.calculateYOffset(getEntityBoundingBox(), y);
-                }
-
-                setEntityBoundingBox(getEntityBoundingBox().offset(0, y, 0));
-
-                if (d11 * d11 + d8 * d8 >= x * x + z * z) {
-                    x = d11;
-                    y = d7;
-                    z = d8;
-                    setEntityBoundingBox(axisalignedbb3);
+            //noinspection ConstantConditions
+            for (; moveX != 0.0D && moveZ != 0.0D
+                    && worldObj.getCollidingBoundingBoxes(self, getEntityBoundingBox().offset(moveX, -1, moveZ)).isEmpty(); ) {
+                if (moveX < d6 && moveX >= -d6) {
+                    moveX = 0.0D;
+                } else if (moveX > 0.0D) {
+                    moveX -= d6;
                 } else {
-                    EventManager.INSTANCE.call(StepConfirmEvent.INSTANCE);
+                    moveX += d6;
+                }
+                if (moveZ < d6 && moveZ >= -d6) {
+                    moveZ = 0.0D;
+                } else if (moveZ > 0.0D) {
+                    moveZ -= d6;
+                } else {
+                    moveZ += d6;
                 }
             }
+        }
 
-            worldObj.theProfiler.endSection();
-            worldObj.theProfiler.startSection("rest");
-            posX = (getEntityBoundingBox().minX + getEntityBoundingBox().maxX) / 2;
-            posY = getEntityBoundingBox().minY;
-            posZ = (getEntityBoundingBox().minZ + getEntityBoundingBox().maxZ) / 2;
-            isCollidedHorizontally = d3 != x || d5 != z;
-            isCollidedVertically = d4 != y;
-            onGround = isCollidedVertically && d4 < 0;
-            isCollided = isCollidedHorizontally || isCollidedVertically;
-            int i = MathHelper.floor_double(posX);
-            int j = MathHelper.floor_double(posY - 0.20000000298023224);
-            int k = MathHelper.floor_double(posZ);
-            BlockPos blockpos = new BlockPos(i, j, k);
-            Block block1 = worldObj.getBlockState(blockpos).getBlock();
+        try {
+            // 跨版本：碰撞解算必须交回原生 Entity.moveEntity。via 的现代碰撞/贴边/地形钩子
+            // （via.MixinEntityCollisionVia / MixinEntityMovementVia / MixinEntityTerrainVia）全部注入在那里，
+            // 本地玩家若在这里再复制一份就会整段绕过它们，落点与残速和服务端预测不一致
+            // （高版本连接下落时被服务端拉回）。事件、SafeWalk 与 noClip 仍由本类与原生方法共同保证。
+            super.moveEntity(moveX, moveY, moveZ);
+        } finally {
+            stepHeight = nativeStepHeight;
+        }
 
-            if (block1.getMaterial() == Material.air) {
-                Block block = worldObj.getBlockState(blockpos.down()).getBlock();
-
-                if (block instanceof BlockFence || block instanceof BlockWall || block instanceof BlockFenceGate) {
-                    block1 = block;
-                    blockpos = blockpos.down();
-                }
-            }
-
-            updateFallState(y, onGround, block1, blockpos);
-
-            if (d3 != x) {
-                motionX = 0;
-            }
-
-            if (d5 != z) {
-                motionZ = 0;
-            }
-
-            if (d4 != y) {
-                //noinspection ConstantConditions
-                block1.onLanded(worldObj, (Entity) (Object) this);
-            }
-
-            if (canTriggerWalking() && !flag && ridingEntity == null) {
-                double d12 = posX - d0;
-                double d13 = posY - d1;
-                double d14 = posZ - d2;
-
-                if (block1 != Blocks.ladder) {
-                    d13 = 0;
-                }
-
-                if (onGround) {
-                    //noinspection ConstantConditions
-                    block1.onEntityCollidedWithBlock(worldObj, blockpos, (Entity) (Object) this);
-                }
-
-                distanceWalkedModified = (float) (distanceWalkedModified + MathHelper.sqrt_double(d12 * d12 + d14 * d14) * 0.6);
-                distanceWalkedOnStepModified = (float) (distanceWalkedOnStepModified + MathHelper.sqrt_double(d12 * d12 + d13 * d13 + d14 * d14) * 0.6);
-
-                if (distanceWalkedOnStepModified > (float) getNextStepDistance() && block1.getMaterial() != Material.air) {
-                    setNextStepDistance((int) distanceWalkedOnStepModified + 1);
-
-                    if (isInWater()) {
-                        float f = MathHelper.sqrt_double(motionX * motionX * 0.20000000298023224 + motionY * motionY + motionZ * motionZ * 0.20000000298023224) * 0.35F;
-
-                        if (f > 1f) {
-                            f = 1f;
-                        }
-
-                        playSound(getSwimSound(), f, 1f + (rand.nextFloat() - rand.nextFloat()) * 0.4F);
-                    }
-
-                    playStepSound(blockpos, block1);
-                }
-            }
-
-            try {
-                doBlockCollisions();
-            } catch (Throwable throwable) {
-                CrashReport crashreport = CrashReport.makeCrashReport(throwable, "Checking entity block collision");
-                CrashReportCategory crashreportcategory = crashreport.makeCategory("Entity being checked for collision");
-                addEntityCrashInfo(crashreportcategory);
-                throw new ReportedException(crashreport);
-            }
-
-            boolean flag2 = isWet();
-
-            if (worldObj.isFlammableWithin(getEntityBoundingBox().contract(0.001, 0.001, 0.001))) {
-                dealFireDamage(1);
-
-                if (!flag2) {
-                    setFire(getFire() + 1);
-
-                    if (getFire() == 0) {
-                        setFire(8);
-                    }
-                }
-            } else if (getFire() <= 0) {
-                setFire(-fireResistance);
-            }
-
-            if (flag2 && getFire() > 0) {
-                playSound("random.fizz", 0.7F, 1.6F + (rand.nextFloat() - rand.nextFloat()) * 0.4F);
-                setFire(-fireResistance);
-            }
-
-            worldObj.theProfiler.endSection();
+        if (startedOnGround && moveY <= 0.0D && getEntityBoundingBox().minY - startY > 1.0E-3D) {
+            EventManager.INSTANCE.call(StepConfirmEvent.INSTANCE);
         }
     }
 

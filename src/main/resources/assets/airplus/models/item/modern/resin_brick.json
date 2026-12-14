@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/resin_brick"
+    "layer0": "airplus:modern/resin_brick"
   },
   "display": {
     "thirdperson": {

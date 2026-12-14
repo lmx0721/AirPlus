@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/bell"
+    "layer0": "airplus:modern/bell"
   },
   "display": {
     "thirdperson": {

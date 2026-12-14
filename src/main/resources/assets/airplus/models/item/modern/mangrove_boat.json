@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/mangrove_boat"
+    "layer0": "airplus:modern/mangrove_boat"
   },
   "display": {
     "thirdperson": {

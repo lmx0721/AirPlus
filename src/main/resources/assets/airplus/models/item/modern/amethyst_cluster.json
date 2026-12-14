@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/blocks/amethyst_cluster"
+    "layer0": "airplus:modern/blocks/amethyst_cluster"
   },
   "display": {
     "thirdperson": {

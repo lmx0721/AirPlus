@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/goat_horn"
+    "layer0": "airplus:modern/goat_horn"
   },
   "display": {
     "thirdperson": {

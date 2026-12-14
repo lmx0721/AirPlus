@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/blocks/fire_coral_fan"
+    "layer0": "airplus:modern/blocks/fire_coral_fan"
   },
   "display": {
     "thirdperson": {

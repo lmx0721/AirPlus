@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/blocks/sculk_vein"
+    "layer0": "airplus:modern/blocks/sculk_vein"
   },
   "display": {
     "thirdperson": {

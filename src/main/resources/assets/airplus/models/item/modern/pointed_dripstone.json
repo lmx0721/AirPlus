@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/pointed_dripstone"
+    "layer0": "airplus:modern/pointed_dripstone"
   },
   "display": {
     "thirdperson": {

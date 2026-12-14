@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/crimson_door"
+    "layer0": "airplus:modern/crimson_door"
   },
   "display": {
     "thirdperson": {

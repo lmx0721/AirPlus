@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/music_disc_tears"
+    "layer0": "airplus:modern/music_disc_tears"
   },
   "display": {
     "thirdperson": {

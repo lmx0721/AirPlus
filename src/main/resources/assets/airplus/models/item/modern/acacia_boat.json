@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/acacia_boat"
+    "layer0": "airplus:modern/acacia_boat"
   },
   "display": {
     "thirdperson": {

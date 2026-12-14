@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/netherite_shovel"
+    "layer0": "airplus:modern/netherite_shovel"
   },
   "display": {
     "thirdperson": {

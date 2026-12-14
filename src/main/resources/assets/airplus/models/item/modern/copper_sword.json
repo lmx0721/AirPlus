@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/copper_sword"
+    "layer0": "airplus:modern/copper_sword"
   },
   "display": {
     "thirdperson": {

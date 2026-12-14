@@ -1,8 +1,8 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/tipped_arrow_head",
-    "layer1": "bettermyau:modern/tipped_arrow_base"
+    "layer0": "airplus:modern/tipped_arrow_head",
+    "layer1": "airplus:modern/tipped_arrow_base"
   },
   "display": {
     "thirdperson": {

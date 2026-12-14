@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/dragon_breath"
+    "layer0": "airplus:modern/dragon_breath"
   },
   "display": {
     "thirdperson": {

@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/sniffer_egg"
+    "layer0": "airplus:modern/sniffer_egg"
   },
   "display": {
     "thirdperson": {

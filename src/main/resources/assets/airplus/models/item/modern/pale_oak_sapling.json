@@ -1,7 +1,7 @@
 {
   "parent": "builtin/generated",
   "textures": {
-    "layer0": "bettermyau:modern/blocks/pale_oak_sapling"
+    "layer0": "airplus:modern/blocks/pale_oak_sapling"
   },
   "display": {
     "thirdperson": {
