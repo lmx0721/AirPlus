@@ -17,7 +17,9 @@ import net.airplus.viaversion.viamcp.ViaMCP;
 import net.minecraft.client.gui.GuiButton;
 import net.minecraft.client.gui.GuiMultiplayer;
 import net.minecraft.client.gui.GuiScreen;
+import net.minecraft.client.multiplayer.ServerData;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -28,6 +30,10 @@ import java.io.IOException;
 public abstract class MixinGuiMultiplayer extends MixinGuiScreen {
 
     private GuiButton bungeeCordSpoofButton;
+    private GuiButton versionButton;
+
+    @Shadow
+    private ServerData selectedServer;
 
     @Inject(method = "initGui", at = @At("RETURN"))
     private void initGui(CallbackInfo callbackInfo) {
@@ -49,7 +55,16 @@ public abstract class MixinGuiMultiplayer extends MixinGuiScreen {
 
         // Cross-version selection: a button opening the version list (within 160..270 keeps clear of BungeeCord Spoof)
         if (ViaMCP.INSTANCE != null) {
-            buttonList.add(new GuiButton(995, 160, yPosition, 110, 20, "Version: " + GuiViaVersions.currentLabel()));
+            String address = selectedServer != null ? selectedServer.serverIP : null;
+            buttonList.add(versionButton = new GuiButton(995, 160, yPosition, 110, 20, "Version: " + GuiViaVersions.labelFor(address)));
+        }
+    }
+
+    @Inject(method = "drawScreen", at = @At("HEAD"))
+    private void drawScreenHead(int mouseX, int mouseY, float partialTicks, CallbackInfo callbackInfo) {
+        if (versionButton != null) {
+            String address = selectedServer != null ? selectedServer.serverIP : null;
+            versionButton.displayString = "Version: " + GuiViaVersions.labelFor(address);
         }
     }
 
@@ -71,7 +86,8 @@ public abstract class MixinGuiMultiplayer extends MixinGuiScreen {
                 mc.displayGuiScreen(new GuiTools((GuiScreen) (Object) this));
                 break;
             case 995:
-                mc.displayGuiScreen(new GuiViaVersions((GuiScreen) (Object) this));
+                mc.displayGuiScreen(new GuiViaVersions((GuiScreen) (Object) this,
+                        selectedServer != null ? selectedServer.serverIP : null));
                 break;
         }
     }

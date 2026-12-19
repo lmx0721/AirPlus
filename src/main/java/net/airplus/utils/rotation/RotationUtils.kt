@@ -949,13 +949,21 @@ object RotationUtils : MinecraftInstance, Listenable {
             settings.noise3Context = null
             settings.vapeContext = null
 
-            val resetRotation = limitAngleChange(serverRotation, resetTarget, settings).fixedSensitivity()
-            currentRotation = resetRotation
+            val newRotation = limitAngleChange(serverRotation, resetTarget, settings).fixedSensitivity()
+            currentRotation = newRotation
 
             // 客户端视角模式（非服务器侧旋转）下同样把锁定后的回归旋转应用到玩家，
             // 否则重置分支只更新 currentRotation，玩家视角会停在放置旋转上不回归
             if (!settings.applyServerSide) {
-                resetRotation.toPlayer(player)
+                newRotation.toPlayer(player)
+            }
+
+            // 未锁定 Pitch 时，一旦回归旋转追上真实视角就立即释放接管。
+            // 否则玩家持续快速转动鼠标（每 tick > angleResetDifference）时，这里永远
+            // 停留在 resetTicks == 0 的分支里，activeSettings 不会清空，之后所有移动包
+            // 都会持续携带“上一 tick 的旋转”，与真实移动方向错位而被服务端拉回。
+            if (settings.lockedResetPitch == null && isDifferenceAcceptableForReset(newRotation, resetTarget, settings)) {
+                resetRotation()
             }
             return
         }
@@ -1044,6 +1052,15 @@ object RotationUtils : MinecraftInstance, Listenable {
             it.applyStrafeToPlayer(event, data.strict || forceStrict)
             event.cancelEvent()
         }
+    }
+
+    /**
+     * 切换世界/服务器时清理静默旋转接管状态。
+     * 否则上一局（如 Scaffold/AutoTelly）遗留的 activeSettings/currentRotation 会跨连接保留，
+     * 重进服务器或切换协议都无法恢复，只有重启游戏清空静态状态才正常。
+     */
+    val onWorld = handler<WorldEvent> {
+        resetRotation()
     }
 
     /**

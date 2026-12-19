@@ -21,7 +21,11 @@ public class ViaMCP {
     public static ViaMCP INSTANCE;
 
     public static void create() {
-        INSTANCE = new ViaMCP();
+        create("1.8.9");
+    }
+
+    public static void create(String clientVersion) {
+        INSTANCE = new ViaMCP(clientVersion);
     }
 
     /**
@@ -30,13 +34,17 @@ public class ViaMCP {
      * native 1.8.
      */
     public static boolean isReady() {
-        return ViaClient.ready();
+        return ViaClient.ready() || net.airplus.via.LegacyVia.ready();
     }
 
     private AsyncVersionSlider asyncVersionSlider;
 
     public ViaMCP() {
-        ViaHooks.start(new File("./config/AirPlus/via"), "1.8.9");
+        this("1.8.9");
+    }
+
+    public ViaMCP(String clientVersion) {
+        ViaHooks.start(new File("./config/AirPlus/via"), clientVersion);
     }
 
     public AsyncVersionSlider getAsyncVersionSlider() {

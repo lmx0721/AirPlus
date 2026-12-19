@@ -57,9 +57,11 @@ public abstract class MixinC08PacketPlayerBlockPlacement {
      * 1.9+ 服务端在收到 C08 后，会取其后 1 tick 内的 C03（飞行包）中携带的旋转
      * 做射线检测来校验本次放置（Grim 的判断方式）。因此这里：
      *
-     * 1. 用即将随下一个 C03 发送的旋转（RotationUtils.currentRotation）重新做射线检测，
-     *    使 C08 的命中偏移与 Grim 校验时使用的 C03 旋转一致；若旋转未命中同一方块同一面，
-     *    则回退为原始偏移。
+     * 1. 仅在静默旋转接管生效时（RotationUtils.currentRotation != null），用即将随下一个
+     *    C03 发送的旋转重新做射线检测，使 C08 的命中偏移与 Grim 校验时使用的 C03 旋转一致；
+     *    普通手动放置直接沿用点击时由 objectMouseOver 算出的原始偏移。不能在编码线程用
+     *    实时鼠标视角重算：编码与点击不在同一时刻，且该视角未必已发给服务端，会让命中点
+     *    与 Grim 所用的视角不一致。若旋转未命中同一方块同一面，则回退为原始偏移。
      * 2. 命中偏移按 1/16 精度缩放写入：1.9-1.13 服务器直接按 byte/16 解析，
      *    1.14+ 由 ViaVersion 转换为 float（byte/16），两种情况均需 *16 缩放，
      *    否则服务端读到的命中点会错误地落在方块角上，导致校验不通过。
@@ -107,8 +109,9 @@ public abstract class MixinC08PacketPlayerBlockPlacement {
 
             Rotation rotation = RotationUtils.INSTANCE.getCurrentRotation();
 
+            // 没有静默旋转时，原始偏移就是点击时视角算出的命中点，不要再重算
             if (rotation == null) {
-                rotation = new Rotation(player.rotationYaw, player.rotationPitch);
+                return fallback;
             }
 
             Vec3 eyes = player.getPositionEyes(1.0F);

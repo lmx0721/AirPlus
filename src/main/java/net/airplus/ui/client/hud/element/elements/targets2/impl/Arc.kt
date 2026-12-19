@@ -32,7 +32,7 @@ class Arc(inst: Target2) : TargetStyle("Arc", inst, true) {
     private val arcColorRed = IntValue("Arc-Red", 255, 0..255).apply { setSupport { supported() && !arcRainbow.get() } }
     private val arcColorGreen = IntValue("Arc-Green", 255, 0..255).apply { setSupport { supported() && !arcRainbow.get() } }
     private val arcColorBlue = IntValue("Arc-Blue", 255, 0..255).apply { setSupport { supported() && !arcRainbow.get() } }
-    private val fontMode = ListValue("Font", arrayOf("Minecraft", "HarmonyOS"), "Minecraft").apply { setSupport { supported() } }
+    private val fontMode = ListValue("Font", arrayOf("Minecraft", "Client"), "Minecraft").apply { setSupport { supported() } }
 
     private fun supported() = targetInstance.styleValueName.equals("arc", ignoreCase = true)
 
@@ -60,7 +60,7 @@ class Arc(inst: Target2) : TargetStyle("Arc", inst, true) {
     private fun drawFontString(text: String, x: Float, y: Float, color: Int) {
         when (fontMode.get()) {
             "Minecraft" -> mc.fontRendererObj.drawString(text, x.toInt(), y.toInt(), color)
-            "HarmonyOS" -> Fonts.font40.drawString(text, x, y, color)
+            "Client", "HarmonyOS" -> Fonts.font40.drawString(text, x, y, color)
         }
     }
 

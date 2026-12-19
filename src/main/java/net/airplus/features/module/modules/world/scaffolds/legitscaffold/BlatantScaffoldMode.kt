@@ -290,7 +290,7 @@ class BlatantScaffoldMode : Listenable, MinecraftInstance, LegitScaffold.ModeLif
             return
         }
 
-        val clicked = player.onPlayerRightClick(raycast.blockPos, side, raycast.hitVec, stack)
+        val clicked = player.onPlayerRightClick(raycast.blockPos, side, raycast.hitVec, stack, defer = true)
         if (clicked) {
             player.swingItem()
             if (isManualJumpOptionActive) {

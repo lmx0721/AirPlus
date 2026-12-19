@@ -14,13 +14,17 @@ import net.airplus.features.module.modules.misc.AntiBot.isBot
 import net.airplus.utils.attack.EntityUtils.colorFromDisplayName
 import net.airplus.utils.attack.EntityUtils.isLookingOnEntities
 import net.airplus.utils.attack.EntityUtils.isSelected
+import net.airplus.utils.client.ClientThemesUtils
 import net.airplus.utils.client.ClientUtils.LOGGER
 import net.airplus.utils.client.EntityLookup
 import net.airplus.utils.extensions.*
 import net.airplus.utils.render.ColorSettingsInteger
+import net.airplus.utils.render.ColorUtils
+import net.airplus.utils.render.ESPUtil
 import net.airplus.utils.render.RenderUtils.draw2D
 import net.airplus.utils.render.RenderUtils.drawEntityBox
 import net.airplus.utils.render.RenderUtils.glStateManagerColor
+import net.airplus.utils.render.TenacityGlowRenderer
 import net.airplus.utils.render.WorldToScreen
 import net.airplus.utils.render.shader.shaders.GlowShader
 import net.airplus.utils.rotation.RotationUtils.isEntityHeightVisible
@@ -30,22 +34,29 @@ import net.minecraft.client.renderer.GlStateManager.enableTexture2D
 import net.minecraft.client.renderer.OpenGlHelper
 import net.minecraft.entity.Entity
 import net.minecraft.entity.EntityLivingBase
+import net.minecraft.entity.monster.EntityMob
+import net.minecraft.entity.passive.EntityAnimal
 import net.minecraft.entity.player.EntityPlayer
 import org.lwjgl.opengl.GL11.*
 import org.lwjgl.util.vector.Vector3f
 import java.awt.Color
+import java.util.IdentityHashMap
 import java.util.WeakHashMap
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 object ESP : Module("ESP", Category.RENDER) {
 
+    private var tenacityGlowStart = System.currentTimeMillis()
+
     val mode by choices(
         "Mode",
-        arrayOf("Box", "OtherBox", "WireFrame", "2D", "Real2D", "Gaussian", "Outline", "Glow", "Onyx"), "Box"
-    )
+        arrayOf("Box", "OtherBox", "WireFrame", "2D", "Real2D", "Gaussian", "Outline", "Glow", "Onyx", "TenacityGlow"),
+        "Box"
+    ).onChanged { if (it == "TenacityGlow") tenacityGlowStart = System.currentTimeMillis() }
 
     val outlineWidth by float("Outline-Width", 3f, 0.5f..5f) { mode == "Outline" }
 
@@ -69,6 +80,36 @@ object ESP : Module("ESP", Category.RENDER) {
      */
     private val onyxFade: Int
         get() = max(1, (onyxRadius * onyxRadius * (110f - onyxIntensity) / 150f).roundToInt())
+
+    // Tenacity GlowESP（迁移自 Tenacity GlowESP）
+    private val tgKawase by boolean("TenacityGlow-Kawase", false) { mode == "TenacityGlow" }
+    private val tgColorMode by choices(
+        "TenacityGlow-ColorMode", arrayOf("Sync", "Random", "Custom"), "Sync"
+    ) { mode == "TenacityGlow" }
+    private val tgPlayers by boolean("TenacityGlow-Players", true) { mode == "TenacityGlow" }
+    private val tgAnimals by boolean("TenacityGlow-Animals", true) { mode == "TenacityGlow" }
+    private val tgMobs by boolean("TenacityGlow-Mobs", true) { mode == "TenacityGlow" }
+    private val tgPlayerColor = ColorSettingsInteger(
+        this, "TenacityGlow-PlayerColor", generalApply = { mode == "TenacityGlow" && tgColorMode == "Custom" && tgPlayers }
+    ).with(ClientThemesUtils.getThemeColorPair(ClientThemesUtils.ClientColorMode).first)
+    private val tgAnimalColor = ColorSettingsInteger(
+        this, "TenacityGlow-AnimalColor", generalApply = { mode == "TenacityGlow" && tgColorMode == "Custom" && tgAnimals }
+    ).with(ClientThemesUtils.getThemeColorPair(ClientThemesUtils.ClientColorMode).second)
+    private val tgMobColor = ColorSettingsInteger(
+        this, "TenacityGlow-MobColor", generalApply = { mode == "TenacityGlow" && tgColorMode == "Custom" && tgMobs }
+    ).with(Color.RED)
+    private val tgHurtColor = ColorSettingsInteger(
+        this, "TenacityGlow-HurtTime", generalApply = { mode == "TenacityGlow" }
+    ).with(Color.RED)
+    private val tgRadius by int("TenacityGlow-Radius", 4, 2..20) { mode == "TenacityGlow" && !tgKawase }
+    private val tgIterations by int("TenacityGlow-Iterations", 4, 2..10) { mode == "TenacityGlow" && tgKawase }
+    private val tgOffset by int("TenacityGlow-Offset", 4, 2..10) { mode == "TenacityGlow" && tgKawase }
+    private val tgExposure by float("TenacityGlow-Exposure", 2.2f, 0.5f..3.5f) { mode == "TenacityGlow" }
+    private val tgSeparate by boolean("TenacityGlow-SeparateTexture", false) { mode == "TenacityGlow" }
+
+    private val tenacityGlowEntities = ArrayList<EntityLivingBase>()
+    private val tenacityRandomColors = IdentityHashMap<EntityLivingBase, Color>()
+    private var tenacityRandomWorld: net.minecraft.world.World? = null
 
     private val espColor = ColorSettingsInteger(this, "ESPColor").with(255, 255, 255)
 
@@ -216,8 +257,14 @@ object ESP : Module("ESP", Category.RENDER) {
     // glow 全屏合成 pass 先画，HUD 之后画在其上，避免辉光盖在 HUD 界面上
     val onRender2D = handler<Render2DEvent>(priority = (Byte.MIN_VALUE + 1).toByte()) { event ->
         val onyx = mode == "Onyx"
-        if (mc.theWorld == null || (mode != "Glow" && !onyx) || entities.isEmpty())
+        val tenacityGlow = mode == "TenacityGlow"
+        if (mc.theWorld == null || (mode != "Glow" && !onyx && !tenacityGlow) || (entities.isEmpty() && !tenacityGlow))
             return@handler
+
+        if (tenacityGlow) {
+            renderTenacityGlow(event.partialTicks)
+            return@handler
+        }
 
         renderNameTags = false
 
@@ -430,6 +477,100 @@ object ESP : Module("ESP", Category.RENDER) {
                 && (!onLook || isLookingOnEntities(entity, maxAngleDifference.toDouble()))
                 && isSelected(entity, false)
                 && (bot || !isBot(entity)))
+    }
+
+    // ===== Tenacity GlowESP =====
+
+    override fun onEnable() {
+        if (mode == "TenacityGlow") tenacityGlowStart = System.currentTimeMillis()
+    }
+
+    private fun tenacityGlowFade(): Float {
+        val t = ((System.currentTimeMillis() - tenacityGlowStart) / 250.0).coerceIn(0.0, 1.0)
+        return (1.0 - (t - 1.0) * (t - 1.0)).toFloat()
+    }
+
+    private fun isTenacityGlowEntity(entity: EntityLivingBase): Boolean {
+        return when (entity) {
+            is EntityPlayer -> tgPlayers
+            is EntityAnimal -> tgAnimals
+            is EntityMob -> tgMobs
+            else -> false
+        }
+    }
+
+    private fun tenacityRandomColor(entity: EntityLivingBase): Color {
+        val world = mc.theWorld
+        if (world !== tenacityRandomWorld) {
+            tenacityRandomWorld = world
+            tenacityRandomColors.clear()
+        }
+        return tenacityRandomColors.getOrPut(entity) {
+            Color(Color.HSBtoRGB(
+                Math.random().toFloat(),
+                (0.5 + Math.random() / 2).toFloat(),
+                (0.5 + Math.random() / 2).toFloat()
+            ))
+        }
+    }
+
+    private fun tenacityGlowColor(entity: EntityLivingBase): Color {
+        val base = when (tgColorMode) {
+            "Random" -> tenacityRandomColor(entity)
+            "Custom" -> when (entity) {
+                is EntityPlayer -> tgPlayerColor.color()
+                is EntityAnimal -> tgAnimalColor.color()
+                else -> tgMobColor.color()
+            }
+            else -> ClientThemesUtils.getColor()
+        }
+        return if (entity.hurtTime > 0) {
+            val factor = sin(Math.toRadians((entity.hurtTime * 18).toDouble())).toFloat()
+            ColorUtils.interpolateColor(base, tgHurtColor.color(), factor)
+        } else base
+    }
+
+    private fun renderTenacityGlow(partialTicks: Float) {
+        val list = tenacityGlowEntities
+        list.clear()
+        for (entity in entities) {
+            if (!isTenacityGlowEntity(entity)) continue
+            if (entity === mc.thePlayer && mc.gameSettings.thirdPersonView == 0) continue
+            if (!ESPUtil.isInView(entity)) continue
+            list.add(entity)
+        }
+        if (list.isEmpty()) return
+
+        renderNameTags = false
+        try {
+            if (TenacityGlowRenderer.beginCapture(partialTicks)) {
+                var completed = false
+                try {
+                    for (entity in list) {
+                        TenacityGlowRenderer.setColor(tenacityGlowColor(entity))
+                        mc.renderManager.renderEntitySimple(entity, partialTicks)
+                    }
+                    completed = true
+                } finally {
+                    if (completed) {
+                        TenacityGlowRenderer.end(
+                            kawase = tgKawase,
+                            radius = tgRadius,
+                            iterations = tgIterations,
+                            offset = tgOffset,
+                            exposure = tgExposure,
+                            separate = tgSeparate,
+                            fade = tenacityGlowFade()
+                        )
+                    } else {
+                        TenacityGlowRenderer.abort()
+                    }
+                }
+            }
+        } catch (ex: Exception) {
+            LOGGER.error("An error occurred while rendering TenacityGlow ESP", ex)
+        }
+        renderNameTags = true
     }
 
 }

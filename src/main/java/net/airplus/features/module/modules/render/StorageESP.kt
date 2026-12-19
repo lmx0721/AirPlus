@@ -14,6 +14,7 @@ import net.airplus.features.module.Module
 import net.airplus.features.module.modules.world.ChestAura.clickedTileEntities
 import net.airplus.utils.attack.EntityUtils.isLookingOnEntities
 import net.airplus.utils.block.toVec
+import net.airplus.utils.client.ClientThemesUtils
 import net.airplus.utils.client.ClientUtils.LOGGER
 import net.airplus.utils.client.ClientUtils.disableFastRender
 import net.airplus.utils.extensions.*
@@ -22,6 +23,7 @@ import net.airplus.utils.render.RenderUtils.draw2D
 import net.airplus.utils.render.RenderUtils.drawBlockBox
 import net.airplus.utils.render.RenderUtils.drawEntityBox
 import net.airplus.utils.render.RenderUtils.glColor
+import net.airplus.utils.render.TenacityGlowRenderer
 import net.airplus.utils.render.shader.shaders.GlowShader
 import net.airplus.utils.rotation.RotationUtils.isEntityHeightVisible
 import net.minecraft.client.renderer.tileentity.TileEntityRendererDispatcher
@@ -29,16 +31,39 @@ import net.minecraft.entity.item.EntityMinecartChest
 import net.minecraft.tileentity.*
 import org.lwjgl.opengl.GL11.*
 import java.awt.Color
+import java.util.IdentityHashMap
 import kotlin.math.pow
 
 object StorageESP : Module("StorageESP", Category.RENDER) {
+    private var tenacityGlowStart = System.currentTimeMillis()
+
     private val mode by
-    choices("Mode", arrayOf("Box", "OtherBox", "Outline", "Glow", "2D", "WireFrame"), "Outline")
+    choices("Mode", arrayOf("Box", "OtherBox", "Outline", "Glow", "2D", "WireFrame", "TenacityGlow"), "Outline")
+        .onChanged { if (it == "TenacityGlow") tenacityGlowStart = System.currentTimeMillis() }
 
     private val glowRenderScale by float("Glow-Renderscale", 1f, 0.5f..2f) { mode == "Glow" }
     private val glowRadius by int("Glow-Radius", 4, 1..5) { mode == "Glow" }
     private val glowFade by int("Glow-Fade", 10, 0..30) { mode == "Glow" }
     private val glowTargetAlpha by float("Glow-Target-Alpha", 0f, 0f..1f) { mode == "Glow" }
+
+    // Tenacity GlowESP（迁移自 Tenacity GlowESP 的箱子发光）
+    private val tgKawase by boolean("TenacityGlow-Kawase", false) { mode == "TenacityGlow" }
+    private val tgColorMode by choices(
+        "TenacityGlow-ColorMode", arrayOf("Sync", "Random", "Custom"), "Sync"
+    ) { mode == "TenacityGlow" }
+    private val tgChestColor = ColorSettingsInteger(
+        this, "TenacityGlow-ChestColor", generalApply = { mode == "TenacityGlow" && tgColorMode == "Custom" }
+    ).with(Color.GREEN)
+    private val tgRadius by int("TenacityGlow-Radius", 4, 2..20) { mode == "TenacityGlow" && !tgKawase }
+    private val tgIterations by int("TenacityGlow-Iterations", 4, 2..10) { mode == "TenacityGlow" && tgKawase }
+    private val tgOffset by int("TenacityGlow-Offset", 4, 2..10) { mode == "TenacityGlow" && tgKawase }
+    private val tgExposure by float("TenacityGlow-Exposure", 2.2f, 0.5f..3.5f) { mode == "TenacityGlow" }
+    private val tgSeparate by boolean("TenacityGlow-SeparateTexture", false) { mode == "TenacityGlow" }
+
+    private val tenacityGlowTiles = ArrayList<TileEntity>()
+    private val tenacityGlowCarts = ArrayList<EntityMinecartChest>()
+    private val tenacityRandomColors = IdentityHashMap<Any, Color>()
+    private var tenacityRandomWorld: net.minecraft.world.World? = null
 
     private val espColorMode by choices("ESP-ColorMode", arrayOf("None", "Custom"), "None")
     private val espColor = ColorSettingsInteger(this, "ESPColor")
@@ -104,6 +129,8 @@ object StorageESP : Module("StorageESP", Category.RENDER) {
 
     val onRender3D = handler<Render3DEvent> { event ->
         try {
+            if (mode == "TenacityGlow") return@handler
+
             if (mode == "Outline") {
                 disableFastRender()
                 OutlineUtils.checkSetupFBO()
@@ -244,8 +271,13 @@ object StorageESP : Module("StorageESP", Category.RENDER) {
 
     // 优先级低于 0：glow 全屏合成 pass 先于 HUD 绘制，避免辉光盖在 HUD 界面上
     val onRender2D = handler<Render2DEvent>(priority = (Byte.MIN_VALUE + 1).toByte()) { event ->
-        if (mc.theWorld == null || mode != "Glow")
+        if (mc.theWorld == null || (mode != "Glow" && mode != "TenacityGlow"))
             return@handler
+
+        if (mode == "TenacityGlow") {
+            renderTenacityGlow(event.partialTicks)
+            return@handler
+        }
 
         val renderManager = mc.renderManager
 
@@ -279,6 +311,102 @@ object StorageESP : Module("StorageESP", Category.RENDER) {
                 }
         } catch (ex: Exception) {
             LOGGER.error("An error occurred while rendering all storages for shader esp", ex)
+        }
+    }
+
+    // ===== Tenacity GlowESP（箱子/容器发光） =====
+
+    override fun onEnable() {
+        if (mode == "TenacityGlow") tenacityGlowStart = System.currentTimeMillis()
+    }
+
+    private fun tenacityGlowFade(): Float {
+        val t = ((System.currentTimeMillis() - tenacityGlowStart) / 250.0).coerceIn(0.0, 1.0)
+        return (1.0 - (t - 1.0) * (t - 1.0)).toFloat()
+    }
+
+    private fun tenacityStorageColor(key: Any): Color {
+        return when (tgColorMode) {
+            "Random" -> {
+                val world = mc.theWorld
+                if (world !== tenacityRandomWorld) {
+                    tenacityRandomWorld = world
+                    tenacityRandomColors.clear()
+                }
+                tenacityRandomColors.getOrPut(key) {
+                    Color(Color.HSBtoRGB(
+                        Math.random().toFloat(),
+                        (0.5 + Math.random() / 2).toFloat(),
+                        (0.5 + Math.random() / 2).toFloat()
+                    ))
+                }
+            }
+            "Custom" -> tgChestColor.color()
+            else -> ClientThemesUtils.getColor()
+        }
+    }
+
+    private fun renderTenacityGlow(partialTicks: Float) {
+        val player = mc.thePlayer ?: return
+        val world = mc.theWorld ?: return
+        val renderManager = mc.renderManager
+        val tiles = tenacityGlowTiles
+        val carts = tenacityGlowCarts
+        tiles.clear()
+        carts.clear()
+
+        for (tileEntity in world.loadedTileEntityList) {
+            val pos = tileEntity.pos
+            if (player.getDistanceSq(pos.x.toDouble(), pos.y.toDouble(), pos.z.toDouble()) > maxRenderDistanceSq)
+                continue
+            if (getColor(tileEntity) == null) continue
+            if (onLook && !isLookingOnEntities(tileEntity, maxAngleDifference.toDouble())) continue
+            if (!thruBlocks && !isEntityHeightVisible(tileEntity)) continue
+            tiles.add(tileEntity)
+        }
+
+        for (entity in world.loadedEntityList) {
+            if (entity !is EntityMinecartChest) continue
+            if (player.getDistanceSq(entity.posX, entity.posY, entity.posZ) > maxRenderDistanceSq) continue
+            if (onLook && !isLookingOnEntities(entity, maxAngleDifference.toDouble())) continue
+            if (!thruBlocks && !isEntityHeightVisible(entity)) continue
+            carts.add(entity)
+        }
+
+        if (tiles.isEmpty() && carts.isEmpty()) return
+
+        try {
+            if (TenacityGlowRenderer.beginCapture(partialTicks)) {
+                var completed = false
+                try {
+                    for (tileEntity in tiles) {
+                        TenacityGlowRenderer.setColor(tenacityStorageColor(tileEntity))
+                        val (x, y, z) = tileEntity.pos.toVec() - renderManager.renderPos
+                        TileEntityRendererDispatcher.instance.renderTileEntityAt(tileEntity, x, y, z, partialTicks)
+                    }
+                    for (cart in carts) {
+                        TenacityGlowRenderer.setColor(tenacityStorageColor(cart))
+                        mc.renderManager.renderEntityStatic(cart, partialTicks, true)
+                    }
+                    completed = true
+                } finally {
+                    if (completed) {
+                        TenacityGlowRenderer.end(
+                            kawase = tgKawase,
+                            radius = tgRadius,
+                            iterations = tgIterations,
+                            offset = tgOffset,
+                            exposure = tgExposure,
+                            separate = tgSeparate,
+                            fade = tenacityGlowFade()
+                        )
+                    } else {
+                        TenacityGlowRenderer.abort()
+                    }
+                }
+            }
+        } catch (ex: Exception) {
+            LOGGER.error("An error occurred while rendering TenacityGlow storages", ex)
         }
     }
 }

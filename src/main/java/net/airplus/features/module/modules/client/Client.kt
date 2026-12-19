@@ -135,8 +135,8 @@ object Client : Module("Client", Category.CLIENT, canBeEnabled = false) {
     private val fontWeightValue = float("FontWeight", 0f, 0f..3f, "px")
         .onChanged { applyFontStyle() }
 
-    // 中文回退字体（仅可选择内置的两款中文字体）
-    private val chineseFontValue = choices("ChineseFont", arrayOf("HarmonyOS Sans SC", "Setsuna"), "Setsuna")
+    // 中文回退字体（内置仅保留 Setsuna 中文字体）
+    private val chineseFontValue = choices("ChineseFont", arrayOf("Setsuna"), "Setsuna")
         .onChanged { applyChineseFont() }
 
     // 回退字体字号方案
@@ -173,10 +173,7 @@ object Client : Module("Client", Category.CLIENT, canBeEnabled = false) {
 
     /** 将回退字体设置同步到 AWTFontRenderer（纯静态字段赋值，无烘焙开销）。 */
     fun syncFallbackFont() {
-        AWTFontRenderer.fallbackFontFile = when (chineseFontValue.get()) {
-            "Setsuna" -> "Setsuna_pf_normal.ttf"
-            else -> "HarmonyOS_Sans_SC_Regular.ttf"
-        }
+        AWTFontRenderer.fallbackFontFile = "Setsuna_pf_normal.ttf"
         AWTFontRenderer.fallbackFontSizeMode = chineseFontSizeModeValue.get()
         AWTFontRenderer.fallbackFontSizeOffset = chineseFontOffsetValue.get()
         AWTFontRenderer.fallbackFontSizeScale = chineseFontScaleValue.get()

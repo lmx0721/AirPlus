@@ -173,13 +173,12 @@ object AirPlus {
 
 
         try {
-            // Initialize the bundled Via stack (protocol translation) and its version slider.
+            // Initialize the bundled Via stack (protocol translation).
             // The heavy protocol/mapping loading happens on its own background thread inside
             // ViaClient.start(); this call itself is cheap but touches renderers, so it stays on
             // the client thread. Until ready, mixins fall back to native 1.8 behaviour.
             runCatching {
-                ViaMCP.create()
-                ViaMCP.INSTANCE.initAsyncSlider(160, 8, 110, 20)
+                ViaMCP.create(clientVersionText)
             }.onFailure {
                 LOGGER.error("Failed to initialize ViaMCP.", it)
             }

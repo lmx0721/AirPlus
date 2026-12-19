@@ -137,6 +137,9 @@ object LegitScaffold : Module("LegitScaffold", Category.WORLD) {
     override fun onDisable() {
         ScaffoldControlClaims.rotation.release(this)
         modeInstance(mode)?.onDisable()
+        // 释放可能残留的静默旋转接管，避免关闭搭路后普通移动仍携带旧旋转。
+        RotationUtils.releaseRotation(godBridgeRotationSettings)
+        RotationUtils.releaseRotation(autoTellyRotationSettings)
     }
 
     internal interface ModeLifecycle {

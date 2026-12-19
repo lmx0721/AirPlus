@@ -74,7 +74,7 @@ class AWTFontRenderer @JvmOverloads constructor(
         // ===== 中文回退字体设置（由 Client 模块同步写入）=====
         // 主字体缺字形时使用的回退字体文件（相对 assets/minecraft/airplus/fonts/ 或 fontsDir）
         @JvmStatic
-        var fallbackFontFile: String = "HarmonyOS_Sans_SC_Regular.ttf"
+        var fallbackFontFile: String = "Setsuna_pf_normal.ttf"
         // 字号模式："Offset" = 所在渲染器字号 + offset；"Percent" = 所在渲染器字号 × scale%
         @JvmStatic
         var fallbackFontSizeMode: String = "Offset"

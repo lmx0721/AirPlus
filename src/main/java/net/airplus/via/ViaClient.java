@@ -111,7 +111,9 @@ public final class ViaClient {
 
     public static boolean usesModernCollisionShapes() {
         ViaSession session = ready() ? currentSession() : null;
-        return session != null && ViaNativePlayerState.usesModernCollisionShapes(session.user);
+        if (session != null) return ViaNativePlayerState.usesModernCollisionShapes(session.user);
+        // The legacy Via stack (1.12.2) still speaks to a 1.9+ server, so 1.9+ client rules apply.
+        return LegacyVia.currentTarget() != null;
     }
 
     public static boolean usesModernSneakTiming() {
@@ -140,7 +142,8 @@ public final class ViaClient {
 
     public static int nativeMovementPhysicsMode() {
         ViaSession session = ready() ? currentSession() : null;
-        return session == null ? 0 : ViaNativePlayerState.movementPhysicsMode(session.user);
+        if (session == null) return LegacyVia.currentTarget() != null ? ViaModernMovementPhysics.MODERN_PER_AXIS : 0;
+        return ViaNativePlayerState.movementPhysicsMode(session.user);
     }
 
     public static void captureNativeInput(final int flags, final Object nativePlayer) {
@@ -297,11 +300,16 @@ public final class ViaClient {
      * channel initializer). Does nothing for connections that stay on 1.8.
      */
     public static void inject(Channel channel, Object networkManager) {
-        ViaDiagnostics.install(channel);
         ProtocolVersion target = ViaConnect.boundTarget(networkManager);
         debug("inject: channel={} target={} path={}", channel, target,
                 target == null ? "-" : ViaVersions.describePath(target));
         if (target == null) return;
+        // 1.12.2 uses the legacy Via stack of commit 5dfeb558; all other versions use this stack.
+        if (target.equals(ProtocolVersion.v1_12_2) && LegacyVia.attach(channel)) {
+            LOGGER.info("Translating this connection to 1.12.2 with the legacy Via stack");
+            return;
+        }
+        ViaDiagnostics.install(channel);
         if (!ready()) {
             LOGGER.warn("Translation to {} was asked for but ViaVersion is not ready; this connection stays on 1.8", target.getName());
             ViaConnect.notifyLater("跨版本未就绪", "这次按 1.8 连接");
@@ -343,6 +351,7 @@ public final class ViaClient {
 
     /** After compression is turned on, ViaVersion has to sit between (de)compression and the codec again. */
     public static void afterCompression(Channel channel) {
+        if (LegacyVia.afterCompression(channel)) return;
         ViaDiagnostics.log(channel, "compression changed; pipeline before=" + channel.pipeline().names());
         if (ViaSession.of(channel) == null) return;
         ViaChannelInitializer.reorderPipeline(channel.pipeline(), "compress", "decompress");
@@ -391,7 +400,8 @@ public final class ViaClient {
     /** The version the current server connection is translated to, or null when it is plain 1.8. */
     public static ProtocolVersion currentTarget() {
         ViaSession session = currentSession();
-        return session == null ? null : session.target;
+        if (session != null) return session.target;
+        return LegacyVia.currentTarget();
     }
 
     static ViaSession currentSession() {

@@ -440,6 +440,7 @@
         "module.armorBreak.description": "攻击时破甲",
         "module.attackEffect.description": "自定义攻击时显示的效果",
         "module.autoLFix.description": "自动嘲讽",
+        "module.autoVL.description": "在没有缺陷的反作弊上增加VL",
         "module.autoDick.description": "自动建造一个可爱的建筑",
         "module.fuck.description": "想知道这么多的玩家是哪里来的?在他们后面蹲下起立试试!",
         "module.bAHalo.description": "在头顶显示ba光环",

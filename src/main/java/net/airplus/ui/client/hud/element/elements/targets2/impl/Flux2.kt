@@ -32,7 +32,7 @@ class Flux2(inst: Target2) : TargetStyle("Flux2", inst, true) {
     private val fluxColorGreen = IntValue("Flux-Green", 120, 0..255).apply { setSupport { supported() && fluxColorMode.get() == "Custom" } }
     private val fluxColorBlue = IntValue("Flux-Blue", 255, 0..255).apply { setSupport { supported() && fluxColorMode.get() == "Custom" } }
     private val barColorMode = ListValue("Bar-Color", arrayOf("Health", "Theme"), "Health").apply { setSupport { supported() } }
-    private val fontMode = ListValue("Font", arrayOf("Minecraft", "HarmonyOS"), "Minecraft").apply { setSupport { supported() } }
+    private val fontMode = ListValue("Font", arrayOf("Minecraft", "Client"), "Minecraft").apply { setSupport { supported() } }
 
     private fun supported() = targetInstance.styleValueName.equals("flux2", ignoreCase = true)
 
@@ -64,7 +64,7 @@ class Flux2(inst: Target2) : TargetStyle("Flux2", inst, true) {
     private fun drawFontString(text: String, x: Float, y: Float, color: Int) {
         when (fontMode.get()) {
             "Minecraft" -> mc.fontRendererObj.drawString(text, x.toInt(), y.toInt(), color)
-            "HarmonyOS" -> Fonts.font40.drawString(text, x, y, color)
+            "Client", "HarmonyOS" -> Fonts.font40.drawString(text, x, y, color)
         }
     }
 

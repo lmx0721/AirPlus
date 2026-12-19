@@ -26,11 +26,15 @@ import net.airplus.utils.render.RenderUtils
 import net.airplus.utils.render.RenderUtils.deltaTime
 import net.airplus.utils.render.RenderUtils.drawRect
 import net.airplus.utils.render.RenderUtils.drawRoundedRect
+import net.minecraft.block.Block
+import net.minecraft.client.gui.ScaledResolution
 import net.minecraft.client.renderer.GlStateManager
 import net.minecraft.client.renderer.RenderHelper
 import net.minecraft.client.gui.FontRenderer
+import net.minecraft.init.Blocks
 import net.minecraft.item.ItemBlock
 import net.minecraft.item.ItemStack
+import org.lwjgl.BufferUtils
 import org.lwjgl.opengl.GL11
 import java.awt.Color
 import kotlin.math.abs
@@ -50,6 +54,7 @@ import kotlin.math.roundToInt
  * - Hanabi —— 迁移自 Hanabi HUD#renderBlockCount（胶囊卡片 + 上方箭头指针）
  * - Leader —— 迁移自 Leader Scaffold#renderBlockCounter（图标徽章卡片 + 状态色 + 进度条）
  * - LB     —— 依照 Text 元素 showBlock + %blockcounter% 的组合逻辑实现（物品图标 + 数量文本）
+ * - Tenacity / Basic / Polar —— 迁移自 Tenacity Scaffold#renderCounter / renderCounterBlur
  *
  * 所有样式的背景均支持全局 Blur。
  */
@@ -59,13 +64,19 @@ class BlockCount(
     side: Side = Side(Horizontal.LEFT, Vertical.UP),
 ) : Element("BlockCount", x, y, scale, side) {
 
-    private val style by choices("Style", arrayOf("Rise", "Flux", "Hanabi", "Leader", "LB"), "Flux")
+    private val style by choices(
+        "Style",
+        arrayOf("Rise", "Flux", "Hanabi", "Leader", "LB", "Tenacity", "Basic", "Polar"),
+        "Flux"
+    )
     private val visibility by choices("Visibility", arrayOf("Always", "Scaffold"), "Scaffold")
     private val blur by boolean("Background-Blur", true)
     private val shadow by boolean("Shadow", true) { style == "Rise" || style == "LB" }
     private val accentColors = ColorSettingsInteger(this, "AccentColor").with(ClientThemesUtils.getColor())
     private val bgColors = ColorSettingsInteger(this, "BgColor").with(Color(25, 25, 25, 150))
-    private val fontValue = font("Font", Fonts.fontSemibold40) { style == "LB" || style == "Rise" }
+    private val fontValue = font("Font", Fonts.fontSemibold40) {
+        style == "LB" || style == "Rise" || style == "Tenacity"
+    }
 
     // 数字变化动画：计数平滑滚动，数量变更瞬间脉冲放大
     private val countAnim by boolean("Count-Animation", true)
@@ -95,6 +106,14 @@ class BlockCount(
     // 本帧 drawElement 施加的矩阵缩放（blurRect 需把局部坐标同步缩放后再换算屏幕坐标）
     private var frameScale = 1F
 
+    // Tenacity 计数器动画：DecelerateAnimation(250, 1)，前进=入场、后退=退场
+    private var tenacityAnimMs = 250F
+    private var tenacityAnimForward = false
+
+    // 裁剪（Tenacity 样式文字/图标滑入时的 scissor）
+    private val scissorBox = BufferUtils.createIntBuffer(4)
+    private var scissorWasEnabled = false
+
     private val inDesigner: Boolean
         get() = mc.currentScreen is GuiHudDesigner
 
@@ -106,6 +125,101 @@ class BlockCount(
      * 方块数量来源：物品栏中可用于搭路的方块（ItemBlock 且过滤黑名单/不可放置方块）
      */
     private fun blockCount(): Int = InventoryUtils.blocksAmount()
+
+    /**
+     * Tenacity Scaffold 方块判定：完整方块或玻璃，排除沙/沙砾/功能性方块
+     */
+    private fun isTenacityBlockValid(block: Block): Boolean =
+        (block.isFullBlock || block == Blocks.glass) &&
+            block != Blocks.sand &&
+            block != Blocks.gravel &&
+            block != Blocks.dispenser &&
+            block != Blocks.command_block &&
+            block != Blocks.noteblock &&
+            block != Blocks.furnace &&
+            block != Blocks.crafting_table &&
+            block != Blocks.tnt &&
+            block != Blocks.dropper &&
+            block != Blocks.beacon
+
+    /** Tenacity ScaffoldUtils.getBlockSlot：仅扫描快捷栏 0..8 */
+    private fun tenacityBlockSlot(): Int {
+        val player = mc.thePlayer ?: return -1
+        for (i in 0..8) {
+            val stack = player.inventory.mainInventory.getOrNull(i) ?: continue
+            if (stack.stackSize > 0 && stack.item is ItemBlock) {
+                val block = (stack.item as ItemBlock).block
+                if (isTenacityBlockValid(block)) return i
+            }
+        }
+        return -1
+    }
+
+    /** Tenacity ScaffoldUtils.getBlockCount：仅统计快捷栏 0..8 中有效方块 */
+    private fun tenacityBlockCount(): Int {
+        val player = mc.thePlayer ?: return 0
+        var count = 0
+        for (i in 0..8) {
+            val stack = player.inventory.mainInventory.getOrNull(i) ?: continue
+            if (stack.stackSize > 0 && stack.item is ItemBlock) {
+                val block = (stack.item as ItemBlock).block
+                if (isTenacityBlockValid(block)) count += stack.stackSize
+            }
+        }
+        return count
+    }
+
+    /** Tenacity DecelerateAnimation(250, 1) 输出，方向切换时按原实现反转计时 */
+    private fun tenacityAnimOutput(target: Boolean): Float {
+        if (target != tenacityAnimForward) {
+            tenacityAnimForward = target
+            tenacityAnimMs = 250F - tenacityAnimMs.coerceIn(0F, 250F)
+        }
+        tenacityAnimMs = (tenacityAnimMs + deltaTime).coerceIn(0F, 250F)
+        val t = tenacityAnimMs / 250F
+        val eq = 1F - (t - 1F) * (t - 1F)
+        return if (tenacityAnimForward) eq else 1F - eq
+    }
+
+    /** 局部坐标裁剪（与 blurRect 相同的 HUD 矩阵换算） */
+    private fun scissorStart(x: Float, y: Float, width: Float, height: Float) {
+        val sr = ScaledResolution(mc)
+        val fs = frameScale
+        val guiX = scale * (x * fs + renderX)
+        val guiY = scale * (y * fs + renderY)
+        val guiW = width * scale * fs
+        val guiH = height * scale * fs
+        val sf = sr.scaleFactor
+        scissorWasEnabled = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST)
+        if (scissorWasEnabled) GL11.glGetInteger(GL11.GL_SCISSOR_BOX, scissorBox)
+        GL11.glEnable(GL11.GL_SCISSOR_TEST)
+        GL11.glScissor(
+            (guiX * sf).toInt(),
+            ((sr.scaledHeight - (guiY + guiH)) * sf).toInt(),
+            max(0, (guiW * sf).toInt()),
+            max(0, (guiH * sf).toInt())
+        )
+    }
+
+    private fun scissorEnd() {
+        if (scissorWasEnabled) {
+            GL11.glScissor(scissorBox.get(0), scissorBox.get(1), scissorBox.get(2), scissorBox.get(3))
+        } else {
+            GL11.glDisable(GL11.GL_SCISSOR_TEST)
+        }
+    }
+
+    /** Tenacity 描边文字（四个方向阴影色 + 本体） */
+    private fun drawOutlinedString(
+        fr: FontRenderer, text: String, x: Float, y: Float, color: Int, shadow: Boolean
+    ) {
+        val shadowColor = ((color and 16579836) shr 2) or (color and -16777216)
+        fr.drawString(text, x + 1F, y, shadowColor, false)
+        fr.drawString(text, x - 1F, y, shadowColor, false)
+        fr.drawString(text, x, y + 1F, shadowColor, false)
+        fr.drawString(text, x, y - 1F, shadowColor, false)
+        fr.drawString(text, x, y, color, shadow)
+    }
 
     /**
      * 当前展示的方块物品：手持方块优先，其次热键栏中的第一个方块
@@ -240,9 +354,10 @@ class BlockCount(
 
     override fun drawElement(): Border? {
         val target = visibleTarget
-        val count = shownCount(blockCount())
+        val tenacityStyle = style == "Tenacity" || style == "Basic" || style == "Polar"
+        val count = if (tenacityStyle) 0 else shownCount(blockCount())
         // 出入场弹性 × 数字变更脉冲，围绕元素局部原点整体缩放
-        val s = elasticScale(target) * pulseScale()
+        val s = elasticScale(target) * (if (tenacityStyle) 1F else pulseScale())
         frameScale = s
         var result: Border? = null
 
@@ -257,6 +372,9 @@ class BlockCount(
                 "Hanabi" -> drawHanabi(count, target)
                 "Rise" -> drawRise(count, target)
                 "Leader" -> drawLeader(count, target)
+                "Tenacity" -> drawTenacity(target)
+                "Basic" -> drawBasic(target)
+                "Polar" -> drawPolar(target)
                 else -> drawLB(count, target)
             }
             if (scaled) GlStateManager.popMatrix()
@@ -434,6 +552,119 @@ class BlockCount(
         }
 
         return Border(0F, 0F, width, height)
+    }
+
+    // ===== Tenacity 样式（迁移自 Tenacity Scaffold#renderCounter / renderCounterBlur：方块图标 + 宽度展开卡片） =====
+
+    private fun drawTenacity(state: Boolean): Border? {
+        val output = tenacityAnimOutput(state)
+        if (output <= 0.001F && !inDesigner) return null
+
+        val slot = tenacityBlockSlot()
+        val held = if (slot == -1) null else mc.thePlayer?.inventory?.mainInventory?.getOrNull(slot)
+        val count = tenacityBlockCount()
+        val countStr = count.toString()
+        val blockWH = if (held != null) 15F else -2F
+        val spacing = 3F
+        val text = "§l" + countStr + "§r block" + if (count != 1) "s" else ""
+        val fontRenderer = fontValue.get()
+        val textWidth = fontRenderer.getStringWidth(text).toFloat()
+        val totalWidth = ((textWidth + blockWH + spacing) + 6F) * output
+        val boxLeft = -totalWidth / 2F
+        val boxTop = -10F
+        val boxRight = totalWidth / 2F
+        val boxBottom = 10F
+        val height = 20F
+
+        if (output > 0.02F) {
+            blurRect(boxLeft - 1.5F, boxTop - 1.5F, boxRight + 1.5F, boxBottom + 1.5F, 5F) {
+                drawRoundedRect(boxLeft - 1.5F, boxTop - 1.5F, boxRight + 1.5F, boxBottom + 1.5F, -1, 5F)
+            }
+        }
+
+        scissorStart(boxLeft - 1.5F, boxTop - 1.5F, totalWidth + 3F, height + 3F)
+        drawRoundedRect(boxLeft, boxTop, boxRight, boxBottom, Color(20, 20, 20, 114).rgb, 5F)
+        fontRenderer.drawString(
+            text,
+            boxLeft + 3F + blockWH + spacing,
+            boxTop + (height - fontRenderer.heightF()) / 2F + 1F,
+            Color.WHITE.rgb,
+            false
+        )
+        if (held != null) {
+            drawItemIcon(held, boxLeft.toInt() + 3F, boxTop + 10F - blockWH / 2F)
+        }
+        scissorEnd()
+
+        return Border(boxLeft, boxTop, boxRight, boxBottom)
+    }
+
+    // ===== Basic 样式（迁移自 Tenacity Scaffold：原版字体居中 + 缩放淡入） =====
+
+    private fun drawBasic(state: Boolean): Border? {
+        val output = tenacityAnimOutput(state)
+        if (output <= 0.001F && !inDesigner) return null
+
+        val count = tenacityBlockCount()
+        val str = count.toString() + " block" + if (count != 1) "s" else ""
+        val fr = mc.fontRendererObj
+        val width = fr.getStringWidth(str)
+        val x = -width / 2F + 1F
+        val y = -fr.FONT_HEIGHT / 2F
+
+        GlStateManager.pushMatrix()
+        GlStateManager.scale(output, output, 1F)
+        fr.drawStringWithShadow(str, x, y, -1)
+        GlStateManager.popMatrix()
+
+        return Border(x, y, x + width, y + fr.FONT_HEIGHT)
+    }
+
+    // ===== Polar 样式（迁移自 Tenacity Scaffold：描边数字 + 低量变色 + 0.7 倍物品图标） =====
+
+    private fun drawPolar(state: Boolean): Border? {
+        val output = tenacityAnimOutput(state)
+        if (output <= 0.001F && !inDesigner) return null
+
+        val slot = tenacityBlockSlot()
+        val held = if (slot == -1) null else mc.thePlayer?.inventory?.mainInventory?.getOrNull(slot)
+        val count = tenacityBlockCount()
+        val countStr = count.toString()
+        val fr = mc.fontRendererObj
+        val color = when {
+            count < 24 -> 0xFFFF5555.toInt()
+            count < 128 -> 0xFFFFFF55.toInt()
+            else -> 0xFF55FF55.toInt()
+        }
+        val opacity = output.coerceIn(0F, 1F)
+        val width = fr.getStringWidth(countStr)
+        val x = -width / 2F + (if (held != null) 6F else 1F)
+        val y = -fr.FONT_HEIGHT / 2F
+        val anchorOffset = if (held == null) 1F else 0F
+
+        GlStateManager.pushMatrix()
+        GlStateManager.color(1F, 1F, 1F, 1F)
+        GlStateManager.enableAlpha()
+        GlStateManager.alphaFunc(516, 0F)
+        GlStateManager.enableBlend()
+        GlStateManager.tryBlendFuncSeparate(770, 771, 1, 0)
+        GlStateManager.translate(x + anchorOffset, y, 1F)
+        GlStateManager.scale(output, output, 1F)
+        GlStateManager.translate(-x - anchorOffset, -y, 1F)
+
+        drawOutlinedString(fr, countStr, x, y, withA(color, opacity), true)
+
+        if (held != null) {
+            val itemScale = 0.7F
+            GlStateManager.color(1F, 1F, 1F, 1F)
+            GlStateManager.scale(itemScale, itemScale, 1F)
+            drawItemIcon(held, (-width / 2F - 7F) / itemScale, (y - 1.5F) / itemScale)
+        }
+        GlStateManager.popMatrix()
+        GlStateManager.alphaFunc(516, 0.1F)
+
+        val top = -fr.FONT_HEIGHT / 2F - 1.5F
+        return Border(-width / 2F - if (held != null) 7F else 0F, top, width / 2F + 6F, y + fr.FONT_HEIGHT)
     }
 
     // ===== LB 样式（按 Text 元素 showBlock + %blockcounter% 的逻辑拼凑：物品图标 + 数量文本） =====

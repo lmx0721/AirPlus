@@ -303,6 +303,10 @@ object DynamicIsland : MinecraftInstance {
 
         // ---- 绘制 ----
         glPushMatrix()
+        // 与 Island 一致：阴影层 alpha 低，避免残留 alpha test 把阴影整层丢弃
+        val prevAlphaTest = glIsEnabled(GL_ALPHA_TEST)
+        GlStateManager.enableAlpha()
+        GlStateManager.disableAlpha()
         glEnable(GL_BLEND)
         glDisable(GL_TEXTURE_2D)
         GlStateManager.tryBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ZERO)
@@ -331,6 +335,13 @@ object DynamicIsland : MinecraftInstance {
         glDisable(GL_LINE_SMOOTH)
         glEnable(GL_TEXTURE_2D)
         glDisable(GL_BLEND)
+        if (prevAlphaTest) {
+            GlStateManager.disableAlpha()
+            GlStateManager.enableAlpha()
+        } else {
+            GlStateManager.enableAlpha()
+            GlStateManager.disableAlpha()
+        }
         glPopMatrix()
     }
 

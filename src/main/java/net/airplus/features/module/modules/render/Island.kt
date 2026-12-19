@@ -669,6 +669,11 @@ object Island : Module("Island", Category.RENDER) {
             return@handler
         }
         glPushMatrix()
+        // 岛体阴影逐层 alpha 很低（<0.1），前一帧若残留 alpha test（如物品渲染 enableAlpha 后未关闭）
+        // 会让所有阴影层被整层丢弃；渲染期间强制关闭，结束后按原状态两步同步恢复
+        val prevAlphaTest = glIsEnabled(GL_ALPHA_TEST)
+        GlStateManager.enableAlpha()
+        GlStateManager.disableAlpha()
         glEnable(GL_BLEND)
         glDisable(GL_TEXTURE_2D)
         GlStateManager.tryBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ZERO)
@@ -1313,6 +1318,13 @@ object Island : Module("Island", Category.RENDER) {
         glDisable(GL_LINE_SMOOTH)
         glEnable(GL_TEXTURE_2D)
         glDisable(GL_BLEND)
+        if (prevAlphaTest) {
+            GlStateManager.disableAlpha()
+            GlStateManager.enableAlpha()
+        } else {
+            GlStateManager.enableAlpha()
+            GlStateManager.disableAlpha()
+        }
         glPopMatrix()
     }
 

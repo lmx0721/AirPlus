@@ -74,8 +74,8 @@ object MainMenuStyles {
         ResourceLocation("airplus/bg/nina.jpeg"),
         ResourceLocation("airplus/bg/nigu.jpeg"),
         ResourceLocation("airplus/bg/muzimi.jpeg"),
-        ResourceLocation("airplus/mainmenu/xinxin_bg.png"),
-        ResourceLocation("airplus/mainmenu/hanabi2_bg.png")
+        ResourceLocation("airplus/mainmenu/xinxin_bg.jpeg"),
+        ResourceLocation("airplus/mainmenu/hanabi2_bg.jpeg")
     )
 
     val BACKGROUND_IMAGE_NAMES = listOf(

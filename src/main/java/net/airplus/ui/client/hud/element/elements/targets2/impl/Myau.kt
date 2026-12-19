@@ -28,7 +28,7 @@ class Myau(inst: Target2) : TargetStyle("Myau", inst, true) {
     private val borderGreen = IntValue("Myau-Border-Green", 255, 0..255).apply { setSupport { supported() } }
     private val borderBlue = IntValue("Myau-Border-Blue", 255, 0..255).apply { setSupport { supported() } }
     private val showAvatar = BoolValue("Myau-Show-Avatar", true).apply { setSupport { supported() } }
-    private val fontMode = ListValue("Font", arrayOf("Minecraft", "HarmonyOS"), "Minecraft").apply { setSupport { supported() } }
+    private val fontMode = ListValue("Font", arrayOf("Minecraft", "Client"), "Minecraft").apply { setSupport { supported() } }
 
     private fun supported() = targetInstance.styleValueName.equals("myau", ignoreCase = true)
 
@@ -49,14 +49,14 @@ class Myau(inst: Target2) : TargetStyle("Myau", inst, true) {
     private fun drawFontString(text: String, x: Float, y: Float, color: Int) {
         when (fontMode.get()) {
             "Minecraft" -> mc.fontRendererObj.drawString(text, x.toInt(), y.toInt(), color)
-            "HarmonyOS" -> Fonts.font40.drawString(text, x, y, color)
+            "Client", "HarmonyOS" -> Fonts.font40.drawString(text, x, y, color)
         }
     }
 
     private fun getFontWidth(text: String): Int {
         return when (fontMode.get()) {
             "Minecraft" -> mc.fontRendererObj.getStringWidth(text)
-            "HarmonyOS" -> Fonts.font40.getStringWidth(text)
+            "Client", "HarmonyOS" -> Fonts.font40.getStringWidth(text)
             else -> mc.fontRendererObj.getStringWidth(text)
         }
     }

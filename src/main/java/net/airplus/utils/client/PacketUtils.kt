@@ -10,6 +10,7 @@ import net.airplus.features.module.modules.combat.FakeLag
 import net.airplus.features.module.modules.combat.Velocity
 import net.airplus.injection.implementations.IMixinEntity
 import net.airplus.utils.extensions.currPos
+import net.airplus.utils.inventory.ServerHotbar
 import net.airplus.utils.kotlin.removeEach
 import net.airplus.utils.render.RenderUtils
 import net.airplus.utils.rotation.Rotation
@@ -18,6 +19,7 @@ import net.minecraft.network.NetworkManager
 import net.minecraft.network.Packet
 import net.minecraft.network.play.INetHandlerPlayClient
 import net.minecraft.network.play.client.C03PacketPlayer
+import net.minecraft.network.play.client.C09PacketHeldItemChange
 import net.minecraft.network.play.server.*
 import net.minecraft.util.BlockPos
 import net.minecraft.util.Vec3
@@ -121,6 +123,10 @@ object PacketUtils : MinecraftInstance, Listenable {
         }
 
         val netManager = mc.netHandler?.networkManager ?: return
+
+        if (packet is C09PacketHeldItemChange) {
+            ServerHotbar.onHeldItemChange(packet.slotId)
+        }
 
         PPSCounter.registerType(PPSCounter.PacketType.SEND)
         if (netManager.isChannelOpen) {

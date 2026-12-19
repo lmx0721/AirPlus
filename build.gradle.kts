@@ -104,6 +104,16 @@ jvmdg.dg(via, false)
 // 构建期改写工具的源码集（独立于主源码集，用 ASM，不碰游戏类）
 val injectBuild = sourceSets.create("injectBuild")
 
+// 旧版 Via 栈（commit 5dfeb558 的 ViaVersion 4.9.4 + ViaLoadingBase），只服务 1.12.2。
+// 单独编译并打包成资源里的 jar，运行时由 LegacyVia 放进隔离类加载器，与当前 Via 5 共存。
+val legacyVia = sourceSets.create("legacyVia")
+val legacyViaJar by tasks.registering(Jar::class) {
+    archiveFileName.set("legacy-via.jar")
+    destinationDirectory.set(layout.buildDirectory.dir("legacyvia"))
+    from(legacyVia.output)
+    dependsOn("compileLegacyViaJava", "processLegacyViaResources")
+}
+
 // Shadowed runtime dependencies
 val shadowImpl: Configuration by configurations.creating {
     configurations.implementation.get().extendsFrom(this)
@@ -171,6 +181,28 @@ dependencies {
     }
 
     "injectBuildImplementation"("org.ow2.asm:asm-debug-all:5.0.3")
+
+    // Legacy Via (1.12.2) source set: compile against the old ViaVersion stack jars (see task config below).
+    "legacyViaCompileOnly"(files(
+        "libs/ViaVersion-4.9.4-SNAPSHOT.jar",
+        "libs/ViaBackwards-4.9.3-SNAPSHOT.jar",
+        "libs/ViaRewind-3.0.7-SNAPSHOT.jar",
+        "libs/ViaSnakeYaml-1.30.jar"
+    ))
+    "legacyViaCompileOnly"("io.netty:netty-all:4.0.23.Final")
+    "legacyViaCompileOnly"("org.apache.logging.log4j:log4j-api:2.0-beta9")
+}
+
+// Legacy Via's ViaRewind platform reads Minecraft (isSword), so its compile classpath also needs the game classes,
+// but never the current Via 5 jar.
+tasks.named<JavaCompile>("compileLegacyViaJava") {
+    dependsOn("viaPatchJars")
+    classpath = files(
+        "libs/ViaVersion-4.9.4-SNAPSHOT.jar",
+        "libs/ViaBackwards-4.9.3-SNAPSHOT.jar",
+        "libs/ViaRewind-3.0.7-SNAPSHOT.jar",
+        "libs/ViaSnakeYaml-1.30.jar"
+    ) + sourceSets.main.get().compileClasspath.filter { it.name != "via-java8.jar" }
 }
 
 // Tasks
@@ -193,6 +225,30 @@ tasks.processResources {
 
     // Access transformer -> META-INF/<modid>_at.cfg (read by Forge at load time)
     rename("airplus_at.cfg", "META-INF/airplus_at.cfg")
+
+    // Legacy Via (1.12.2): bundled as resources, extracted and loaded in an isolated class loader at runtime.
+    // Stored as .dat so shadowJar does not unpack them and merge the old ViaVersion classes into the jar.
+    dependsOn(legacyViaJar)
+    from("libs/ViaVersion-4.9.4-SNAPSHOT.jar") {
+        into("airplus/legacyvia")
+        rename { "ViaVersion-4.9.4.dat" }
+    }
+    from("libs/ViaBackwards-4.9.3-SNAPSHOT.jar") {
+        into("airplus/legacyvia")
+        rename { "ViaBackwards-4.9.3.dat" }
+    }
+    from("libs/ViaRewind-3.0.7-SNAPSHOT.jar") {
+        into("airplus/legacyvia")
+        rename { "ViaRewind-3.0.7.dat" }
+    }
+    from("libs/ViaSnakeYaml-1.30.jar") {
+        into("airplus/legacyvia")
+        rename { "ViaSnakeYaml-1.30.dat" }
+    }
+    from(legacyViaJar) {
+        into("airplus/legacyvia")
+        rename { "legacy-via.dat" }
+    }
 }
 
 tasks.withType<Jar> {

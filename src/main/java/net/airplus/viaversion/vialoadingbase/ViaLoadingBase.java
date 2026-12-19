@@ -37,7 +37,9 @@ public class ViaLoadingBase {
      * comparison behaves exactly like the old native fallback.
      */
     public ComparableProtocolVersion getTargetVersion() {
-        ProtocolVersion target = ViaClient.ready() ? ViaClient.currentTarget() : null;
+        // 1.12.2 is handled by the legacy Via stack (see LegacyVia); ViaClient.currentTarget()
+        // reports it on legacy connections, and the current Via stack everywhere else.
+        ProtocolVersion target = ViaClient.currentTarget();
         if (target == null) {
             target = ViaVersions.nativeVersion();
         }

@@ -72,6 +72,7 @@ object ModuleManager : Listenable, Collection<Module> by MODULE_REGISTRY {
             AutoSoup,
             AutoLFix,
             AutoTool,
+            AutoVL,
             AutoWalk,
             AutoWeapon,
             BAHalo,

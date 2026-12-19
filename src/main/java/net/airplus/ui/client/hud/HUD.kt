@@ -51,7 +51,8 @@ object HUD : MinecraftInstance {
         HitDirection::class.java,
         Keybinds::class.java,
         Gif::class.java,
-        BlockCount::class.java
+        BlockCount::class.java,
+        ServerHand::class.java
     )
 
     val ELEMENTS = ALL_ELEMENT_CLASSES.associateWithTo(IdentityHashMap(ALL_ELEMENT_CLASSES.size)) {

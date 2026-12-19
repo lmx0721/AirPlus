@@ -231,20 +231,20 @@ infix fun EntityLivingBase.setSprintSafely(new: Boolean) {
  *
  * Deferring the placement and flushing it right before the rotation packet keeps both next to each other.
  *
- * 仅在 Via 目标协议为 1.12 - 1.12.2 时启用（见 [grimDeferredPlacementActive]），
- * 其余版本直接发包（[queueDeferredPlacement] 内部回落）。
+ * 所有 Via 目标协议高于 1.8 的跨版本连接都启用（见 [grimDeferredPlacementActive]）；
+ * 原生 1.8 连接保持直接发包。
  */
 private val deferredPlacements = ArrayDeque<Packet<*>>()
 
 /**
- * Grim 延迟放置适配只在 Via 目标协议为 1.12 - 1.12.2 时生效：
- * 原生 1.8 或其他跨版本协议没有 Grim 的「放置包必须紧邻飞行包」校验差异，
- * 保持直接发包的上游行为。
+ * 延迟放置适配在 Via 目标协议高于 1.8 时启用（含 1.9+ 全版本，特别是 1.12.2 与 1.20 - 1.20.1）。
+ * 原生 1.8 连接保持直接发包的上游行为。
  */
 private val grimDeferredPlacementActive: Boolean
-    get() = ViaLoadingBase.getInstance().targetVersion.let {
-        it.isNewerThanOrEqualTo(ProtocolVersion.v1_12) && it.isOlderThanOrEqualTo(ProtocolVersion.v1_12_2)
-    }
+    get() = ViaLoadingBase.getInstance().targetVersion.isNewerThan(ProtocolVersion.v1_8)
+
+/** 当前尚未随飞行包发出的延迟放置包数量（供模块判断本次放置是否已入队）。 */
+fun deferredPlacementCount(): Int = deferredPlacements.size
 
 fun queueDeferredPlacement(packet: Packet<*>, force: Boolean = false) {
     if (!force && !grimDeferredPlacementActive) {

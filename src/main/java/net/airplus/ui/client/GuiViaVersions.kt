@@ -31,9 +31,13 @@ import kotlin.math.min
  * 选中的版本通过 [ViaUi.setGlobal] 写入 config/AirPlus/via.json，并通知服务器列表重新 ping。
  * 版本列表由 ViaVersion 异步加载，加载完成后界面会自动重建，无需手动刷新。
  */
-class GuiViaVersions(private val prevGui: GuiScreen) : AbstractScreen() {
+class GuiViaVersions @JvmOverloads constructor(
+    private val prevGui: GuiScreen,
+    private val serverAddress: String? = null
+) : AbstractScreen() {
 
     private companion object {
+        const val FOLLOW = "__follow__"
         const val PILL_H = 24f
         const val PILL_GAP = 7f
         const val SECTION_TITLE_H = 23f
@@ -57,13 +61,22 @@ class GuiViaVersions(private val prevGui: GuiScreen) : AbstractScreen() {
 
         /** 多人游戏界面按钮上的当前版本文本。 */
         @JvmStatic
-        fun currentLabel(): String {
-            val choice = ViaSettings.global()
-            return when {
-                ViaSettings.AUTO.equals(choice, ignoreCase = true) -> "Auto"
-                ViaSettings.NATIVE.equals(choice, ignoreCase = true) -> "1.8.9"
-                else -> choice
+        fun currentLabel(): String = formatChoice(ViaSettings.global())
+
+        /** 多人游戏界面按钮上的版本文本：选中服务器有单独设置时显示它的版本。 */
+        @JvmStatic
+        fun labelFor(address: String?): String {
+            if (address != null) {
+                val own = ViaSettings.override(address)
+                if (own != null) return formatChoice(own)
             }
+            return currentLabel()
+        }
+
+        private fun formatChoice(choice: String): String = when {
+            ViaSettings.AUTO.equals(choice, ignoreCase = true) -> "Auto"
+            ViaSettings.NATIVE.equals(choice, ignoreCase = true) -> "1.8.9"
+            else -> choice
         }
     }
 
@@ -121,19 +134,22 @@ class GuiViaVersions(private val prevGui: GuiScreen) : AbstractScreen() {
         refreshRect = floatArrayOf(contentRight - 62f, HEADER_TOP - 3f, 62f, 26f)
         backRect = floatArrayOf(contentRight - 86f, height - 56f, 86f, 28f)
 
-        quickEntries = listOf(
+        quickEntries = if (serverAddress != null) listOf(
+            Entry(FOLLOW, "跟随全局", "移除该服务器的单独设置，使用全局版本"),
+            Entry(ViaSettings.AUTO, "自动选择", "按服务器实际版本自动协商"),
+            Entry(ViaSettings.NATIVE, "1.8 原生", "不经过任何版本转换")
+        ) else listOf(
             Entry(ViaSettings.AUTO, "自动选择", "按服务器实际版本自动协商"),
             Entry(ViaSettings.NATIVE, "1.8 原生", "不经过任何版本转换")
         )
         var quickX = contentLeft
+        val gap = 10f
+        val each = max((contentW - gap * (quickEntries.size - 1)) / quickEntries.size, 92f)
         for (entry in quickEntries) {
-            entry.w = min(
-                Fonts.fontRegular30.getStringWidth(entry.label) + 44f,
-                max((contentW - 10f) / 2f, 100f)
-            )
+            entry.w = min(Fonts.fontRegular30.getStringWidth(entry.label) + 44f, each)
             entry.x = quickX
             entry.y = QUICK_TOP
-            quickX += entry.w + 10f
+            quickX += entry.w + gap
         }
     }
 
@@ -200,11 +216,18 @@ class GuiViaVersions(private val prevGui: GuiScreen) : AbstractScreen() {
             scroll = scrollTarget
         }
 
-        val choice = ViaSettings.global()
+        val serverChoice = serverAddress?.let { ViaSettings.override(it) }
+        val activeChoice = when {
+            serverAddress == null -> ViaSettings.global()
+            serverChoice != null -> serverChoice
+            else -> FOLLOW
+        }
+        // 列表里高亮实际生效的版本：单独设置为空时高亮全局版本
+        val listChoice = if (serverAddress == null) activeChoice else (serverChoice ?: ViaSettings.global())
         hoveredInfo = null
         drawHeader(mouseX, mouseY, hoverStep)
-        drawQuickEntries(choice, mouseX, mouseY, hoverStep)
-        drawContent(choice, mouseX, mouseY, hoverStep)
+        drawQuickEntries(activeChoice, mouseX, mouseY, hoverStep)
+        drawContent(listChoice, mouseX, mouseY, hoverStep)
         drawScrollbar()
         drawFooter(mouseX, mouseY, hoverStep)
 
@@ -229,8 +252,14 @@ class GuiViaVersions(private val prevGui: GuiScreen) : AbstractScreen() {
     private fun drawHeader(mouseX: Int, mouseY: Int, hoverStep: Float) {
         Fonts.fontSemibold40.drawString("跨版本", contentLeft, HEADER_TOP, fade(TEXT))
         val titleW = Fonts.fontSemibold40.getStringWidth("跨版本").toFloat()
+        val subtitle = if (serverAddress != null) {
+            "服务器 ${serverAddress} 的单独版本 · 全局：${ViaUi.globalLabel()}"
+        } else {
+            "让 1.8.9 客户端连接其它版本服务器"
+        }
         Fonts.fontRegular30.drawString(
-            "让 1.8.9 客户端连接其它版本服务器", contentLeft, HEADER_TOP + 27f, fade(TEXT_MUTED)
+            fit(subtitle, Fonts.fontRegular30, contentRight - contentLeft - 70f),
+            contentLeft, HEADER_TOP + 27f, fade(TEXT_MUTED)
         )
 
         // 标题右侧：Via 状态点 + 状态文字（窄屏只保留状态点）
@@ -380,8 +409,9 @@ class GuiViaVersions(private val prevGui: GuiScreen) : AbstractScreen() {
         RenderUtils.drawRect(contentLeft, footerY - 12f, contentRight, footerY - 11f, fade(0x2AFFFFFF))
 
         val textY = footerY + (backRect[3] - Fonts.fontRegular30.height) / 2f + 1f
+        val currentLabel = if (serverAddress != null) ViaUi.serverLabel(serverAddress) else ViaUi.globalLabel()
         Fonts.fontRegular30.drawString(
-            "当前版本：" + ViaUi.globalLabel(), contentLeft, textY, fade(TEXT_SOFT)
+            "当前版本：" + currentLabel, contentLeft, textY, fade(TEXT_SOFT)
         )
 
         val hintRight = backRect[0] - 16f
@@ -454,7 +484,14 @@ class GuiViaVersions(private val prevGui: GuiScreen) : AbstractScreen() {
     }
 
     private fun choose(choice: String) {
-        ViaUi.setGlobal(choice)
+        val address = serverAddress
+        if (address == null) {
+            ViaUi.setGlobal(choice)
+        } else if (choice == FOLLOW) {
+            ViaUi.setOverride(address, null)
+        } else {
+            ViaUi.setOverride(address, choice)
+        }
     }
 
     // ------------------------------------------------------------------ 工具

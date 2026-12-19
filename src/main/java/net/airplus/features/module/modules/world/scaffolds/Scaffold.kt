@@ -1137,6 +1137,7 @@ object Scaffold : Module("Scaffold", Category.WORLD, Keyboard.KEY_I) {
 
         options.instant = false
         options.lockedResetPitch = null
+        RotationUtils.releaseRotation(options)
     }
 
     // Entity movement event

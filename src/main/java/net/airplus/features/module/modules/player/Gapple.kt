@@ -140,22 +140,6 @@ object Gapple : Module("Gapple", Category.PLAYER) {
     private const val SETBACK_COOLDOWN_TICKS = 10
     private const val CRIT_FREEZE_URGENT_HP = 8.0f
 
-    // ==================== 跨版本：保持金苹果槽 ====================
-    // 目标协议 > 1.8 时，切回原槽位的 C09 会让这次进食失效：
-    // 1.9+ 服务端把「使用中的物品」绑定在当前手持槽上（updateActiveHand 比的是手持物品引用）；
-    // 1.8 后端 + 服务端侧协议转换也会在同一 tick 内把切回去的 C09 当成放弃使用。
-    // 所以吃完之前不能先切回去，必须等服务端真的扣掉一个苹果（或超时）再切回。
-    private var holdActive = false
-    private var holdTicks = 0
-    private var holdSlot = -1
-    private var holdReturnSlot = -1
-    private var holdStartCount = 0
-
-    private const val APPLE_HOLD_TIMEOUT_TICKS = 50
-
-    private val modernHeldItemSemantics: Boolean
-        get() = ViaLoadingBase.getInstance().targetVersion.isNewerThanOrEqualTo(ProtocolVersion.v1_9)
-
     // moonlight 的 public static queueNextClick 由其破甲点击器设置以放行一次 C0E 点击包；
     // AirPlus 由 ArmorBreaker EdMoonlight 的 swapClick 通过 queueNextClick() 设置
     private var queueNextClick = false
@@ -171,90 +155,6 @@ object Gapple : Module("Gapple", Category.PLAYER) {
     }
 
     private val edMoonlight get() = mode == "EdMoonlight"
-
-    /** 开始保持 [slot]：先把服务端手持切过去，记下切回槽与苹果数量，等数量减少再切回。 */
-    private fun beginAppleHold(slot: Int) {
-        val player = mc.thePlayer ?: return
-        holdActive = true
-        holdTicks = 0
-        holdSlot = slot
-        holdReturnSlot = player.inventory.currentItem
-        holdStartCount = player.inventory.getStackInSlot(slot)?.stackSize ?: 0
-        if (slot != holdReturnSlot) {
-            sendPacket(C09PacketHeldItemChange(slot), triggerEvent = false)
-        }
-    }
-
-    /** 确保服务端手持停在金苹果槽；已经停在目标槽时不会重复发 C09。 */
-    private fun ensureAppleHold(slot: Int) {
-        if (holdActive && holdSlot == slot) return
-        if (holdActive) {
-            endAppleHold(consumed = true, restoreSwordBlock = false)
-        }
-        beginAppleHold(slot)
-    }
-
-    /** @return true 表示本 tick 已被保持逻辑接管（不要再走正常吃苹果流程）。 */
-    private fun tickAppleHold(): Boolean {
-        if (!holdActive) return false
-
-        val player = mc.thePlayer
-        if (player == null || !player.isEntityAlive) {
-            clearAppleHold()
-            return false
-        }
-        // EdMoonlight 结束进食（放弃/回拉）时一并把槽位切回
-        if (edMoonlight && !isEating) {
-            endAppleHold(consumed = true)
-            return false
-        }
-
-        val stack = player.inventory.getStackInSlot(holdSlot)
-        val consumed = stack == null || stack.item !is ItemAppleGold || stack.stackSize < holdStartCount
-        holdTicks++
-
-        val interrupted = player.inventory.currentItem != holdReturnSlot
-            || (edMoonlight && (Scaffold.isClutchWorking() || pauseOnScaffold && Scaffold.isBridging()))
-
-        if (consumed || interrupted || holdTicks >= APPLE_HOLD_TIMEOUT_TICKS) {
-            endAppleHold(consumed)
-        }
-        return true
-    }
-
-    /** 结束保持并切回原槽位（仅当本地仍停在该槽位、且服务端认为的是金苹果槽时）。 */
-    private fun endAppleHold(consumed: Boolean, restoreHand: Boolean = true, restoreSwordBlock: Boolean = true) {
-        if (!holdActive) return
-
-        val player = mc.thePlayer
-        val slot = holdSlot
-        val returnSlot = holdReturnSlot
-        holdActive = false
-        holdTicks = 0
-        holdSlot = -1
-        holdReturnSlot = -1
-        holdStartCount = 0
-
-        if (edMoonlight && debug && !consumed) chat("§e金苹果未确认吃下，切回原槽位")
-
-        if (!restoreHand || player == null || !player.isEntityAlive) return
-        // 玩家自己切过槽位时客户端已经发过新的 C09，抢回来反而会造成视角/手持错位
-        if (returnSlot != slot && player.inventory.currentItem == returnSlot) {
-            sendPacket(C09PacketHeldItemChange(returnSlot), triggerEvent = false)
-            val held = player.inventory.getStackInSlot(returnSlot)
-            if (restoreSwordBlock && held?.item is ItemSword) {
-                sendPacket(C08PacketPlayerBlockPlacement(held), triggerEvent = false)
-            }
-        }
-    }
-
-    private fun clearAppleHold() {
-        holdActive = false
-        holdTicks = 0
-        holdSlot = -1
-        holdReturnSlot = -1
-        holdStartCount = 0
-    }
 
     // 模式切换时全量重置，避免两种模式的状态互相污染
     private var lastMode: String? = null
@@ -285,10 +185,6 @@ object Gapple : Module("Gapple", Category.PLAYER) {
         queueNextClick = false
         reachBuffer = 0.0
         reachBufferTick = -1
-
-        // 跨版本保持槽位
-        clearAppleHold()
-
         GrimServerModel.reset()
     }
 
@@ -416,9 +312,6 @@ object Gapple : Module("Gapple", Category.PLAYER) {
     }
 
     override fun onDisable() {
-        // 关模块时把服务端手持槽从金苹果切回原槽位（不再补剑格挡 C08，避免留下格挡状态）
-        endAppleHold(consumed = true, restoreSwordBlock = false)
-
         if (edMoonlight) {
             // 对齐 moonlight AutoGapple.onDisable
             isEating = false
@@ -459,9 +352,6 @@ object Gapple : Module("Gapple", Category.PLAYER) {
     }
 
     private fun onLegacyTick() {
-        // 跨版本吃完确认窗口：只负责在服务端确认吃下后切回原槽位，不打断定身计数
-        tickAppleHold()
-
         val slot = getGApple()
 
         if (slot < 0) {
@@ -483,26 +373,12 @@ object Gapple : Module("Gapple", Category.PLAYER) {
             pauseTicks--
         }
 
-        if (modernHeldItemSemantics && ticks >= c - 4) {
-            // 提前几 tick 把服务端手持切到金苹果槽：与 C08 同 tick 的 C09 在 1.8 后端
-            // + 服务端侧转换里仍按上一 tick 的手持处理，这次使用会落到原物品上
-            ensureAppleHold(slot)
-        }
-
         if (ticks >= c) {
-            if (modernHeldItemSemantics) {
-                // 保持金苹果槽，等服务端确认吃下再切回（否则这次使用会被切槽取消）
-                ensureAppleHold(slot)
-                holdTicks = 0
-            } else {
-                sendPacket(C09PacketHeldItemChange(slot))
-            }
+            sendPacket(C09PacketHeldItemChange(slot))
             sendPacket(C08PacketPlayerBlockPlacement(mc.thePlayer.inventory.getStackInSlot(slot)))
             release()
-            if (!modernHeldItemSemantics) {
-                sendPacket(C09PacketHeldItemChange(mc.thePlayer.inventory.currentItem))
-                sendPacket(C08PacketPlayerBlockPlacement(mc.thePlayer.inventory.getStackInSlot(mc.thePlayer.inventory.currentItem)))
-            }
+            sendPacket(C09PacketHeldItemChange(mc.thePlayer.inventory.currentItem))
+            sendPacket(C08PacketPlayerBlockPlacement(mc.thePlayer.inventory.getStackInSlot(mc.thePlayer.inventory.currentItem)))
             pauseTicks++
             ticks = 0
 
@@ -573,11 +449,6 @@ object Gapple : Module("Gapple", Category.PLAYER) {
             abortForSetback()
         }
 
-        // 跨版本吃完确认窗口：期间正常收发移动包，但不再发起新一轮吃苹果
-        if (tickAppleHold()) {
-            return
-        }
-
         if (setbackCooldown > 0) {
             setbackCooldown--
             if (isEating) {
@@ -625,18 +496,9 @@ object Gapple : Module("Gapple", Category.PLAYER) {
                             }
 
                             isEating = true
-                            if (modernHeldItemSemantics && movingPackets >= 32 - 4) {
-                                // 提前几 tick 把服务端手持切到金苹果槽：和 C08 同 tick 的 C09
-                                // 会被 1.8 后端 + 服务端侧转换按上一 tick 的手持处理，这次使用会落到原物品上
-                                ensureAppleHold(edSlot)
-                            }
-
                             if (movingPackets >= 32) {
                                 // 吃下苹果
-                                if (modernHeldItemSemantics) {
-                                    ensureAppleHold(edSlot)
-                                    holdTicks = 0
-                                } else if (edSlot != player.inventory.currentItem) {
+                                if (edSlot != player.inventory.currentItem) {
                                     sendPacket(C09PacketHeldItemChange(edSlot), triggerEvent = false)
                                 }
 
@@ -645,24 +507,19 @@ object Gapple : Module("Gapple", Category.PLAYER) {
                                     triggerEvent = false
                                 )
                                 val deferredAttacks = release(collectAttacks = true)
-                                if (modernHeldItemSemantics) {
-                                    // 跨版本：保持金苹果槽，等服务端确认吃下（槽内数量减少）才切回原槽位
-                                    sendDeferredAttacks(deferredAttacks)
-                                } else {
-                                    if (edSlot != player.inventory.currentItem) {
-                                        sendPacket(
-                                            C09PacketHeldItemChange(player.inventory.currentItem),
-                                            triggerEvent = false
-                                        )
-                                    }
+                                if (edSlot != player.inventory.currentItem) {
+                                    sendPacket(
+                                        C09PacketHeldItemChange(player.inventory.currentItem),
+                                        triggerEvent = false
+                                    )
+                                }
 
-                                    sendDeferredAttacks(deferredAttacks)
-                                    val held: ItemStack? = player.heldItem
-                                    if (held != null && held.item is ItemSword) {
-                                        // moonlight 在 KillAura.via 模式下走 PlayerUtil.sendViaC08（Via 注入）；
-                                        // AirPlus KillAura 没有 via 模式，一律走普通 C08 分支
-                                        sendPacket(C08PacketPlayerBlockPlacement(held), triggerEvent = false)
-                                    }
+                                sendDeferredAttacks(deferredAttacks)
+                                val held: ItemStack? = player.heldItem
+                                if (held != null && held.item is ItemSword) {
+                                    // moonlight 在 KillAura.via 模式下走 PlayerUtil.sendViaC08（Via 注入）；
+                                    // AirPlus KillAura 没有 via 模式，一律走普通 C08 分支
+                                    sendPacket(C08PacketPlayerBlockPlacement(held), triggerEvent = false)
                                 }
 
                                 if (debug) {
@@ -805,7 +662,6 @@ object Gapple : Module("Gapple", Category.PLAYER) {
     }
 
     private fun onEdMoonlightWorld() {
-        clearAppleHold()
         packets.clear()
         wireMarked.clear()
         isEating = false
@@ -951,7 +807,6 @@ object Gapple : Module("Gapple", Category.PLAYER) {
     private fun abortForSetback() {
         setbackPending = false
         isEating = false
-        endAppleHold(consumed = false, restoreSwordBlock = false)
 
         while (!packets.isEmpty()) {
             val packet = packets.poll()

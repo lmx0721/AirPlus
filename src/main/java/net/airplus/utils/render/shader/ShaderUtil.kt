@@ -23,6 +23,7 @@ class ShaderUtil {
                 "kawaseUpGlow" -> createShader(ByteArrayInputStream(kawaseUpGlow.toByteArray()), GL20.GL_FRAGMENT_SHADER)
                 "glow" -> createShader(ByteArrayInputStream(glowShader.toByteArray()), GL20.GL_FRAGMENT_SHADER)
                 "chams" -> createShader(ByteArrayInputStream(chams.toByteArray()), GL20.GL_FRAGMENT_SHADER)
+                "tenacityOutline" -> createShader(ByteArrayInputStream(tenacityOutline.toByteArray()), GL20.GL_FRAGMENT_SHADER)
                 "roundRectTexture" -> createShader(ByteArrayInputStream(roundRectTexture.toByteArray()), GL20.GL_FRAGMENT_SHADER)
                 "roundRectOutline" -> createShader(ByteArrayInputStream(roundRectOutline.toByteArray()), GL20.GL_FRAGMENT_SHADER)
                 "kawaseUpBloom" -> createShader(ByteArrayInputStream(kawaseUpBloom.toByteArray()), GL20.GL_FRAGMENT_SHADER)
@@ -266,6 +267,31 @@ void main() {
     float alpha = texture2D(textureIn, gl_TexCoord[0].st).a;
 
     gl_FragColor = vec4(color.rgb, color.a * mix(0.0, alpha, step(0.0, alpha)));
+}
+"""
+
+        private val tenacityOutline = """#version 120
+
+uniform vec2 texelSize, direction;
+uniform sampler2D textureIn;
+uniform float radius;
+
+#define offset direction * texelSize
+
+void main() {
+    vec4 center = texture2D(textureIn, gl_TexCoord[0].st);
+    center.rgb *= center.a;
+    if (center.a > 0) discard;
+    for (float r = 1.0; r <= radius; r++) {
+        vec4 alphaCurrent1 = texture2D(textureIn, gl_TexCoord[0].st + offset * r);
+        vec4 alphaCurrent2 = texture2D(textureIn, gl_TexCoord[0].st - offset * r);
+        alphaCurrent1.rgb *= alphaCurrent1.a;
+        alphaCurrent2.rgb *= alphaCurrent2.a;
+        center += alphaCurrent1 + alphaCurrent2;
+    }
+
+    gl_FragColor = vec4(center.rgb / center.a, center.a);
+
 }
 """
 

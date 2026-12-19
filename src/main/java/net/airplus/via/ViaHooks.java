@@ -243,6 +243,10 @@ public final class ViaHooks {
                 return new ViaClient.Hello(settings.language, settings.renderDistanceChunks, settings.chatVisibility.getChatVisibility(),
                         settings.chatColours, parts, net.minecraft.client.ClientBrandRetriever.getClientModName());
             };
+            // Dialogs a 1.21.6+ server shows before Join Game are drawn by the client itself.
+            ViaDialogView.presenter = net.airplus.ui.glass.GlassServerDialog.presenter();
+            // Legacy Via stack (commit 5dfeb558) for 1.12.2 only, isolated from the current stack.
+            LegacyVia.start(new java.io.File(folder, "legacy"));
             ViaClient.start(folder, clientVersion, viaForge);
             // What newer versions look and sound like: handlers now, the resources themselves when
             // a translated connection first needs them (see ViaResources).

@@ -62,7 +62,7 @@ object Fonts : MinecraftInstance {
     }
 
     // ===== 主字体：客户端主要 UI 字体（Client 模块可切换），Semibold/Regular/Bold180 全部跟随该文件 =====
-    var mainFontFile: String = "HarmonyOS_Sans_SC_Regular.ttf"
+    var mainFontFile: String = "Neuton-Bold.ttf"
 
     // ===== 全局字号：Client 模块 FontSize 控制，仅在烘焙核心 UI 文本字体时套用（百分比）=====
     @JvmStatic
@@ -603,7 +603,6 @@ object Fonts : MinecraftInstance {
 
     /** 注册表字体族名 -> 内置 TTF 文件（主字体切换用）。 */
     private val FAMILY_FILES = mapOf(
-        "HarmonyOS Sans SC Regular" to "HarmonyOS_Sans_SC_Regular.ttf",
         "Setsuna" to "Setsuna_pf_normal.ttf",
         "Neuton Bold" to "Neuton-Bold.ttf",
         "Neuton ExtraLight" to "Neuton-ExtraLight.ttf",
@@ -627,6 +626,7 @@ object Fonts : MinecraftInstance {
             .distinct()
             .filter {
                 !it.equals("Minecraft Font", true) &&
+                        !it.equals("HarmonyOS Sans SC Regular", true) &&
                         !it.equals("HarmonyOS Sans SC Medium", true)
             }
             .toTypedArray()

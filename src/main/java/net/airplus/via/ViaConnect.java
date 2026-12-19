@@ -141,6 +141,7 @@ public final class ViaConnect {
             boolean loaded = target != null && ViaClient.await(LOAD_WAIT_MS);
             ViaClient.debug("connect: forced target={} loaded={} -> {}", target, loaded,
                     loaded ? target : "null (native)");
+            if (loaded) ensureLegacyFor(target);
             return loaded ? target : null;
         }
         if (p != null && p.data != null && p.data.isOnLAN()) {
@@ -215,8 +216,10 @@ public final class ViaConnect {
                 return null;
             }
         }
+        ensureLegacyFor(target);
         boolean nativeChosen = target == null || target.equals(ViaVersions.nativeVersion());
-        if (!nativeChosen && ViaResources.wantedFor(target) && !ViaResources.loaded()) {
+        boolean legacy12 = target != null && target.equals(ProtocolVersion.v1_12_2) && LegacyVia.ready();
+        if (!nativeChosen && !legacy12 && ViaResources.wantedFor(target) && !ViaResources.loaded()) {
             // Before the connection exists: a resource reload takes seconds, and a server that is
             // already waiting for this client would time it out.
             stage = "正在加载新版本资源…";
@@ -225,6 +228,14 @@ public final class ViaConnect {
         ViaClient.debug("connect: final target={} native={} path={}", target, nativeChosen,
                 target == null ? "-" : ViaVersions.describePath(target));
         return nativeChosen ? null : target;
+    }
+
+    /** 1.12.2 is translated by the legacy Via stack (commit 5dfeb558); wait for it before connecting. */
+    private static void ensureLegacyFor(ProtocolVersion target) {
+        if (target == null || !target.equals(ProtocolVersion.v1_12_2) || LegacyVia.ready()) return;
+        stage = "正在加载旧版 Via (1.12.2)…";
+        boolean ok = LegacyVia.await(LOAD_WAIT_MS);
+        ViaClient.debug("connect: 1.12.2 legacy Via ready={} problem={}", ok, LegacyVia.problem());
     }
 
     /** The protocol a server list ping without translation saw for this entry, or null. */
@@ -264,6 +275,9 @@ public final class ViaConnect {
             } else if (!ViaSettings.NATIVE.equals(choice) && ViaClient.await(LOAD_WAIT_MS)) {
                 target = ViaVersions.parse(choice);
                 if (target != null && target.equals(ViaVersions.nativeVersion())) target = null;
+                if (target != null && target.equals(ProtocolVersion.v1_12_2) && !LegacyVia.ready()) {
+                    LegacyVia.await(LOAD_WAIT_MS);
+                }
                 if (target != null) mode = target.getName();
             }
         }
@@ -297,5 +311,13 @@ public final class ViaConnect {
 
     static void notifyLater(String title, String message) {
         ViaClient.LOGGER.info("{}: {}", title, message);
+        try {
+            Minecraft.getMinecraft().addScheduledTask(() ->
+                    net.airplus.ui.client.hud.HUD.INSTANCE.addNotification(
+                            new net.airplus.ui.client.hud.element.elements.Notification(
+                                    title, message, 3000L,
+                                    net.airplus.ui.client.hud.element.elements.Notifications.SeverityType.INFO)));
+        } catch (RuntimeException ignored) {
+        }
     }
 }

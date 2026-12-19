@@ -20,6 +20,7 @@ import net.airplus.event.handler
 import net.airplus.features.module.Module
 import net.airplus.features.module.ModuleManager
 import net.airplus.utils.client.MinecraftInstance
+import net.airplus.utils.extensions.deferredPlacementCount
 import net.airplus.utils.extensions.onPlayerRightClick
 import net.airplus.utils.rotation.Rotation
 import net.airplus.utils.rotation.RotationUtils
@@ -226,6 +227,8 @@ class AutoTellyScaffoldMode : Listenable, MinecraftInstance, LegitScaffold.ModeL
     private var silentPitch = 0f
     private var placingViaModule = false
     private var manualC08InWindow = false
+    @Volatile
+    private var pendingSilentRotationRelease = false
 
     private val silentRotationSettings get() = LegitScaffold.autoTellyRotationSettings.apply {
         modeProvider = { "Simple" }
@@ -266,6 +269,7 @@ class AutoTellyScaffoldMode : Listenable, MinecraftInstance, LegitScaffold.ModeL
     override fun onDisable() {
         stopAutomation(false)
         resetControllerState()
+        requestSilentRotationRelease()
         restoreUseToPhysicalState()
         ScaffoldMovement.setKeyPressed(attackKey, false)
         releaseExperimentalPlacementClaim()
@@ -357,6 +361,7 @@ class AutoTellyScaffoldMode : Listenable, MinecraftInstance, LegitScaffold.ModeL
         cancelledGhostBlocks.clear()
         clearInitialMovementHolds()
         resetControllerState()
+        requestSilentRotationRelease()
         mc.thePlayer?.let { player ->
             player.movementInput.moveForward = 0f
             player.movementInput.moveStrafe = 0f
@@ -377,11 +382,27 @@ class AutoTellyScaffoldMode : Listenable, MinecraftInstance, LegitScaffold.ModeL
         armed = true
     }
 
+    /**
+     * 停止搭路时释放 AutoTelly 的静默旋转接管。
+     * 之前只把 silentPitchActive 置 false，没有通知 RotationUtils；
+     * 残留的 activeSettings/currentRotation 会让之后普通移动发包继续携带旧旋转。
+     * S08 在 Netty 线程回调 stopAutomation，因此非主线程时延后到下一 tick 处理。
+     */
+    private fun requestSilentRotationRelease() {
+        if (mc.isCallingFromMinecraftThread) {
+            pendingSilentRotationRelease = false
+            RotationUtils.releaseRotation(LegitScaffold.autoTellyRotationSettings)
+        } else {
+            pendingSilentRotationRelease = true
+        }
+    }
+
     // ==================== 事件 ====================
 
     init {
         handler<GameTickEvent> {
             if (LegitScaffold.mode != "AutoTelly") return@handler
+            if (pendingSilentRotationRelease) requestSilentRotationRelease()
             onPreUpdate()
         }
         handler<MovementInputEvent> { event ->
@@ -1327,6 +1348,7 @@ class AutoTellyScaffoldMode : Listenable, MinecraftInstance, LegitScaffold.ModeL
         }
         if (tick == currentClientTick) return
         currentClientTick = tick
+        placingViaModule = false
         candidateResolvedThisTick = false
         silentPitchActive = false
     }
@@ -1467,15 +1489,18 @@ class AutoTellyScaffoldMode : Listenable, MinecraftInstance, LegitScaffold.ModeL
         if (doesPlacementIntersectPlayer(player, placedPos)) return false
 
         val counterBefore = totalC08Counter
+        val deferredBefore = deferredPlacementCount()
         placingViaModule = true
         val placed = player.onPlayerRightClick(
             BlockPos(supportPos[0], supportPos[1], supportPos[2]),
             EnumFacing.getFront(face),
             prePlaceHit.hitVec,
             player.heldItem,
+            defer = true,
         )
-        placingViaModule = false
-        val packetSent = totalC08Counter > counterBefore
+        val queued = deferredPlacementCount() > deferredBefore
+        if (!queued) placingViaModule = false
+        val packetSent = totalC08Counter > counterBefore || queued
 
         if (!placed && !packetSent) return false
         if (!packetSent) {

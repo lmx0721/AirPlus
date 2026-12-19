@@ -30,7 +30,7 @@ class RavenB4(inst: Target2) : TargetStyle("RavenB4", inst, true) {
     private val barColorB = IntValue("RavenB4-BarColorB", 255, 0..255).apply { setSupport { supported() } }
     private val animSpeedRB4 = IntValue("RavenB4-AnimSpeed", 3, 1..10).apply { setSupport { supported() } }
     private val barColorMode = ListValue("Bar-Color", arrayOf("Health", "Theme"), "Health").apply { setSupport { supported() } }
-    private val fontMode = ListValue("Font", arrayOf("Minecraft", "HarmonyOS"), "Minecraft").apply { setSupport { supported() } }
+    private val fontMode = ListValue("Font", arrayOf("Minecraft", "Client"), "Minecraft").apply { setSupport { supported() } }
 
     private fun supported() = targetInstance.styleValueName.equals("ravenb4", ignoreCase = true)
 
@@ -57,7 +57,7 @@ class RavenB4(inst: Target2) : TargetStyle("RavenB4", inst, true) {
 
     private fun font() = when (fontMode.get()) {
         "Minecraft" -> mc.fontRendererObj
-        "HarmonyOS" -> Fonts.font40
+        "Client", "HarmonyOS" -> Fonts.font40
         else -> mc.fontRendererObj
     }
 
