@@ -21,4 +21,5 @@ __pycache__/
 airplus.code-workspace
 
 /.mixininspect*/
+/.mixin.out/
 replay_pid*.log

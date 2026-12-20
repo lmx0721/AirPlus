@@ -65,7 +65,12 @@ public final class ViaNativePlayerState implements StorableObject {
                 && info.getClientState() == State.PLAY && info.getServerState() == State.PLAY;
     }
 
-    /** 1.8 checks before incrementing its reminder counter, whereas modern clients pre-increment. */
+    /**
+     * The 1.20.1 movement/packet alignments below are only applied to 1.21.2+ targets: a 1.20.1
+     * client can be a proxy in front of a 1.12.2 backend (e.g. oldgrim-1.12.2), where these
+     * 1.20-only rules desync the server's 1.12.2 prediction and cause rubberbanding.
+     * 1.8 checks before incrementing its reminder counter, whereas modern clients pre-increment.
+     */
     public static int reminderTicks(UserConnection connection, int original) {
         return isModernConnection(connection) ? 19 : original;
     }
@@ -73,6 +78,23 @@ public final class ViaNativePlayerState implements StorableObject {
     /** Match the modern position-report threshold without changing simulated motion or coordinates. */
     public static double positionThreshold(UserConnection connection, double original) {
         return isModernConnection(connection) ? 4.0E-8D : original;
+    }
+
+    /**
+     * 1.20+ Player.getFlyingSpeed samples the current sprint state during travel, while 1.8's
+     * jumpMovementFactor is written by EntityPlayer.onLivingUpdate after travel (one tick late).
+     */
+    public static boolean usesLiveAirSprintFactor(UserConnection connection) {
+        return isModernConnection(connection);
+    }
+
+    /**
+     * 1.20+ LocalPlayer keeps sprinting through a grazing collision (eight-degree rule).
+     * 26.3 has its own exact terrain/collision path, so this simple rule skips it.
+     */
+    public static boolean usesModernMinorCollision(UserConnection connection) {
+        return isModernConnection(connection)
+                && !ProtocolVersion.v26_3.equals(connection.getProtocolInfo().serverProtocolVersion());
     }
 
     /** Runs on this connection's event loop, before the native tick submits its movement. */

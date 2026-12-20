@@ -11,12 +11,18 @@ import net.airplus.features.module.Module
 import net.airplus.features.module.modules.combat.KillAura
 import net.airplus.utils.client.BlinkUtils
 import net.airplus.utils.client.PacketUtils.sendPacket
+import net.airplus.utils.client.chat
 import net.airplus.utils.extensions.isMoving
 import net.airplus.utils.inventory.InventoryUtils
 import net.airplus.utils.inventory.SilentHotbar
 import net.airplus.utils.movement.MovementUtils.hasMotion
 import net.airplus.utils.rotation.RotationSettings
 import net.airplus.utils.timing.TickTimer
+import net.airplus.via.ViaOffhandBridge
+import net.airplus.via.ViaOffhandState
+import net.airplus.viaversion.vialoadingbase.ViaLoadingBase
+import com.viaversion.viaversion.api.protocol.version.ProtocolVersion
+import net.minecraft.client.entity.EntityPlayerSP
 import net.minecraft.item.*
 import net.minecraft.network.handshake.client.C00Handshake
 import net.minecraft.network.play.client.*
@@ -35,7 +41,7 @@ object NoSlow : Module("NoSlow", Category.MOVEMENT, gameDetecting = false) {
 
     val swordMode by choices(
         "SwordMode",
-        arrayOf("None", "NCP", "UpdatedNCP", "AAC5", "SwitchItem", "InvalidC08", "Blink", "postplace", "Vision", "Rise"),
+        arrayOf("None", "NCP", "UpdatedNCP", "AAC5", "SwitchItem", "InvalidC08", "Blink", "postplace", "Vision", "Rise", "50%"),
         "None"
     )
 
@@ -46,7 +52,7 @@ object NoSlow : Module("NoSlow", Category.MOVEMENT, gameDetecting = false) {
 
     val consumeMode by choices(
         "ConsumeMode",
-        arrayOf("None", "UpdatedNCP", "AAC5", "SwitchItem", "InvalidC08", "Intave", "Drop", "Vision", "Rise"),
+        arrayOf("None", "UpdatedNCP", "AAC5", "SwitchItem", "InvalidC08", "Intave", "Drop", "Vision", "Rise", "50%", "Offhand"),
         "None"
     )
 
@@ -63,7 +69,7 @@ object NoSlow : Module("NoSlow", Category.MOVEMENT, gameDetecting = false) {
 
     val bowPacket by choices(
         "BowMode",
-        arrayOf("None", "UpdatedNCP", "AAC5", "SwitchItem", "InvalidC08", "Vision", "Rise"),
+        arrayOf("None", "UpdatedNCP", "AAC5", "SwitchItem", "InvalidC08", "Vision", "Rise", "50%"),
         "None"
     )
 
@@ -89,6 +95,14 @@ object NoSlow : Module("NoSlow", Category.MOVEMENT, gameDetecting = false) {
     private var shouldBlink = true
     private var shouldNoSlow = false
 
+    // 50% 模式：1 tick 减速 + 1 tick 正常速度循环
+    private var slow50Tick = 0
+
+    // Offhand 模式：食物已通过 Via 交换到副手使用
+    private var offhandSwapped = false
+    private var offhandSavedMainItem: Item? = null
+    private var offhandHintTick = -100
+
     // 触发 NoSlowRise 对象初始化（注册事件监听）
     private val noSlowRiseListener = NoSlowRise
 
@@ -101,10 +115,80 @@ object NoSlow : Module("NoSlow", Category.MOVEMENT, gameDetecting = false) {
         shouldBlink = true
         BlinkTimer.reset()
         BlinkUtils.unblink()
+        slow50Tick = 0
+        if (offhandSwapped) {
+            val player = mc.thePlayer
+            if (player != null && offhandAvailable() && player.heldItem?.item == offhandSavedMainItem) {
+                ViaOffhandBridge.swap(player)
+            }
+            offhandSwapped = false
+            offhandSavedMainItem = null
+        }
+    }
+
+    private fun offhandAvailable(): Boolean =
+        ViaOffhandBridge.active() &&
+            ViaLoadingBase.getInstance().targetVersion.isNewerThanOrEqualTo(ProtocolVersion.v1_9)
+
+    private fun notifyOffhandUnavailable(player: EntityPlayerSP) {
+        if (player.ticksExisted - offhandHintTick >= 100) {
+            offhandHintTick = player.ticksExisted
+            chat("§cNoSlow Offhand 模式需要 Via 1.9+ 连接，已回退正常减速")
+        }
+    }
+
+    /** 食物模式 Offhand：把正在食用的物品切到副手槽位并用副手使用。 */
+    private fun handleOffhandConsume(player: EntityPlayerSP) {
+        if (consumeMode != "Offhand") {
+            if (offhandSwapped) {
+                if (offhandAvailable() && player.heldItem?.item == offhandSavedMainItem) {
+                    ViaOffhandBridge.swap(player)
+                }
+                offhandSwapped = false
+                offhandSavedMainItem = null
+            }
+            return
+        }
+
+        if (offhandSwapped) {
+            if (player.heldItem?.item != offhandSavedMainItem) {
+                // 玩家手动切换了主手物品，不再强行换回
+                offhandSwapped = false
+                offhandSavedMainItem = null
+                return
+            }
+            if (!player.isUsingItem && !mc.gameSettings.keyBindUseItem.isKeyDown) {
+                if (offhandAvailable()) ViaOffhandBridge.swap(player)
+                offhandSwapped = false
+                offhandSavedMainItem = null
+            }
+            return
+        }
+
+        val heldItem = player.heldItem ?: return
+        val item = heldItem.item
+        val consumable = (consumeFoodOnly && item is ItemFood) ||
+            (consumeDrinkOnly && (item is ItemPotion || item is ItemBucketMilk))
+        if (!consumable || !player.isUsingItem) return
+
+        if (!offhandAvailable()) {
+            notifyOffhandUnavailable(player)
+            return
+        }
+
+        val oldOffhandItem = ViaOffhandState.get(player)?.item
+        if (ViaOffhandBridge.swapAndUse(player)) {
+            offhandSwapped = true
+            offhandSavedMainItem = oldOffhandItem
+        }
     }
 
     val onMotion = handler<MotionEvent> { event ->
         val player = mc.thePlayer ?: return@handler
+        if (event.eventState == EventState.PRE) {
+            handleOffhandConsume(player)
+        }
+        if (offhandSwapped) return@handler
         val heldItem = player.heldItem ?: return@handler
         val isUsingItem = usingItemFunc()
 
@@ -374,7 +458,50 @@ object NoSlow : Module("NoSlow", Category.MOVEMENT, gameDetecting = false) {
         if (NoSlowRise.handleSlowDown(event))
             return@handler
 
-        val heldItem = mc.thePlayer.heldItem?.item
+        val player = mc.thePlayer
+        val heldItem = player?.heldItem?.item
+
+        val categoryMode = when (heldItem) {
+            is ItemSword -> swordMode
+            is ItemFood, is ItemPotion, is ItemBucketMilk -> consumeMode
+            is ItemBow -> bowPacket
+            else -> null
+        }
+
+        // 50% 模式：1 tick 减速（0.2）+ 1 tick 正常速度（1.0）循环
+        if (categoryMode == "50%") {
+            val slowed = slow50Tick % 2 == 0
+            slow50Tick++
+            val multiplier = if (slowed) 0.2F else 1F
+            event.forward = multiplier
+            event.strafe = multiplier
+            return@handler
+        }
+
+        if (consumeMode == "Offhand" && player != null) {
+            val usingOffhand = offhandSwapped ||
+                (ViaOffhandBridge.active() && ViaOffhandState.using(player))
+            if (usingOffhand) {
+                if (offhandAvailable()) {
+                    event.forward = 1f
+                    event.strafe = 1f
+                } else {
+                    notifyOffhandUnavailable(player)
+                }
+                return@handler
+            }
+            val consumable = (consumeFoodOnly && heldItem is ItemFood) ||
+                (consumeDrinkOnly && (heldItem is ItemPotion || heldItem is ItemBucketMilk))
+            if (consumable) {
+                if (offhandAvailable()) {
+                    event.forward = 1f
+                    event.strafe = 1f
+                } else {
+                    notifyOffhandUnavailable(player)
+                }
+                return@handler
+            }
+        }
 
         if (heldItem !is ItemSword) {
             if (!consumeFoodOnly && heldItem is ItemFood ||

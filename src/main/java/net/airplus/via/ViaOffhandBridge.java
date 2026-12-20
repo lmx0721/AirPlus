@@ -123,6 +123,27 @@ public final class ViaOffhandBridge {
         return dispatch(user, () -> ViaOffhandPackets.swap(user));
     }
 
+    /** Swaps the current main-hand stack with the offhand and immediately uses the new offhand stack. */
+    public static boolean swapAndUse(EntityPlayerSP player) {
+        UserConnection user = connection();
+        if (user == null || player == null || player.isSpectator()) return false;
+        ItemStack main = player.getHeldItem();
+        if (main == null || main.stackSize <= 0) return false;
+        ItemStack oldOffhand = ViaOffhandState.get(player);
+        if (player.isUsingItem()) player.clearItemInUse();
+        ViaOffhandState.stop(player);
+        // Predict the hand swap locally so use() sees the moved stack before the server confirms it.
+        int slot = player.inventory.currentItem;
+        ViaOffhandState.set(player, main);
+        player.inventory.mainInventory[slot] = oldOffhand;
+        if (!dispatch(user, () -> ViaOffhandPackets.swap(user))) {
+            ViaOffhandState.set(player, oldOffhand);
+            player.inventory.mainInventory[slot] = main;
+            return false;
+        }
+        return use(player);
+    }
+
     /** Returns true only when this call owns the native right-click. */
     public static boolean rightClick(Minecraft mc) {
         EntityPlayerSP player = mc.thePlayer;

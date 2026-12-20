@@ -116,6 +116,16 @@ public final class ViaClient {
         return LegacyVia.currentTarget() != null;
     }
 
+    public static boolean usesLiveAirSprintFactor() {
+        ViaSession session = ready() ? currentSession() : null;
+        return session != null && ViaNativePlayerState.usesLiveAirSprintFactor(session.user);
+    }
+
+    public static boolean usesModernMinorCollision() {
+        ViaSession session = ready() ? currentSession() : null;
+        return session != null && ViaNativePlayerState.usesModernMinorCollision(session.user);
+    }
+
     public static boolean usesModernSneakTiming() {
         ViaSession session = ready() ? currentSession() : null;
         return session != null && ViaNativePlayerState.usesModernSneakTiming(session.user);

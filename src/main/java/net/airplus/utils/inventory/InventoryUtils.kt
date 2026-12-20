@@ -15,10 +15,13 @@ import net.airplus.utils.extensions.lerpWith
 import net.airplus.utils.render.RenderUtils
 import net.airplus.utils.timing.MSTimer
 import net.airplus.utils.timing.WaitTickUtils
+import net.airplus.via.ViaOffhandBridge
+import net.airplus.via.ViaOffhandState
 import net.minecraft.block.BlockBush
 import net.minecraft.init.Blocks
 import net.minecraft.item.Item
 import net.minecraft.item.ItemBlock
+import net.minecraft.item.ItemStack
 import net.minecraft.network.play.client.C08PacketPlayerBlockPlacement
 import net.minecraft.network.play.client.C0DPacketCloseWindow
 import net.minecraft.network.play.client.C0EPacketClickWindow
@@ -150,6 +153,17 @@ object InventoryUtils : MinecraftInstance, Listenable {
         return if (parsed in 0..8) parsed else null
     }
 
+    /** 副手槽位（Via 现代连接）中可作为脚手架方块的物品堆 */
+    fun offhandBlockStack(): ItemStack? {
+        val player = mc.thePlayer ?: return null
+        if (!ViaOffhandBridge.active()) return null
+        val stack = ViaOffhandState.get(player) ?: return null
+        if (stack.stackSize <= 0) return null
+        val block = (stack.item as? ItemBlock)?.block ?: return null
+        if (block in BLOCK_BLACKLIST || block is BlockBush) return null
+        return stack
+    }
+
     fun blocksAmount(): Int {
         val player = mc.thePlayer ?: return 0
         var amount = 0
@@ -165,6 +179,9 @@ object InventoryUtils : MinecraftInstance, Listenable {
                 }
             }
         }
+
+        val offhand = offhandBlockStack()
+        if (offhand != null) amount += offhand.stackSize
 
         return amount
     }

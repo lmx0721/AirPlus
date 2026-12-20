@@ -15,7 +15,9 @@ public abstract class MixinEntityPlayerSPCollisionVia {
             target = "Lnet/minecraft/client/entity/EntityPlayerSP;isCollidedHorizontally:Z",
             opcode = Opcodes.GETFIELD), require = 1, expect = 1, allow = 1)
     private boolean airplus$blockingHorizontalCollision(EntityPlayerSP player) {
-        return player.isCollidedHorizontally && (!ViaHooks.nativeModernTerrainPhysics(player)
-                || !ViaTerrainSupport.minorHorizontalCollision(player));
+        if (!player.isCollidedHorizontally) return false;
+        if (ViaHooks.nativeModernTerrainPhysics(player)) return !ViaTerrainSupport.minorHorizontalCollision(player);
+        if (ViaHooks.usesModernMinorCollision(player)) return !ViaTerrainSupport.minorHorizontalCollision(player);
+        return true;
     }
 }

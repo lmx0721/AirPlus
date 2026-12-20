@@ -107,6 +107,41 @@ public final class ViaHooks {
         } catch (Throwable failure) { failed("读取地形与流体兼容状态", failure); return false; }
     }
 
+    /**
+     * 1.20+ Player.getFlyingSpeed 在 travel 时读取当前疾跑状态，而 1.8 的 jumpMovementFactor
+     * 由 EntityPlayer.onLivingUpdate 在 travel 之后才写入（慢一 tick）。在 super.onLivingUpdate()
+     * 之前同步未被模块改过的原版值，让空中开始/停止疾跑当 tick 的空中加速度与服务端预测一致。
+     */
+    public static void prepareLiveAirSprintFactor(net.minecraft.client.entity.EntityPlayerSP player) {
+        if (disabled != null) return;
+        try {
+            if (!ViaClient.usesLiveAirSprintFactor() || player.capabilities.isFlying) return;
+            float base = player.speedInAir;
+            float sprinting = (float) ((double) base + (double) base * 0.3D);
+            float current = player.jumpMovementFactor;
+            if (current != base && current != sprinting) return;
+            player.jumpMovementFactor = player.isSprinting() ? sprinting : base;
+        } catch (Throwable failure) { failed("同步空中疾跑速度", failure); }
+    }
+
+    /** 记录本 tick 碰撞解算后的水平位移，供 1.20+ 的贴墙（擦墙）疾跑规则判断。 */
+    public static void recordMinorHorizontalCollision(net.minecraft.client.entity.EntityPlayerSP player,
+                                                      double startX, double startZ) {
+        if (disabled != null) return;
+        try {
+            if (!ViaClient.usesModernMinorCollision()) return;
+            ViaTerrainSupport.recordMinorHorizontalCollision(player, player.isCollidedHorizontally,
+                    player.posX - startX, player.posZ - startZ);
+        } catch (Throwable failure) { failed("记录贴墙碰撞角度", failure); }
+    }
+
+    /** 当前连接是否采用 1.20+ 的贴墙碰撞（轻微擦墙不打断疾跑）规则。 */
+    public static boolean usesModernMinorCollision(net.minecraft.client.entity.EntityPlayerSP player) {
+        if (disabled != null) return false;
+        try { return ViaClient.usesModernMinorCollision(); }
+        catch (Throwable failure) { failed("读取贴墙碰撞规则", failure); return false; }
+    }
+
     public static boolean nativeSneakSlowdown(net.minecraft.util.MovementInput input,
                                               boolean previousSneak, boolean currentSneak) {
         if (disabled != null) return currentSneak;

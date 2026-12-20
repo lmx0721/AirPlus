@@ -224,7 +224,8 @@ public abstract class MixinEntityLivingBase extends MixinEntity {
      * 原生 Via 已翻译的连接必须优先，否则 1.21.5+（水平向量判定）会被 PacketFix 的
      * 0.003 全局短路，凭空多出一条按轴归零，产生额外的位置偏差。
      */
-    @ModifyConstant(method = "onLivingUpdate", constant = @Constant(doubleValue = 0.005D), allow = 3)
+    @ModifyConstant(method = "onLivingUpdate", constant = @Constant(doubleValue = 0.005D),
+            require = 3, expect = 3, allow = 3)
     private double packetFix$minimumMotion(double constant) {
         int mode = ViaHooks.nativeMovementPhysicsMode((EntityLivingBase) (Object) this);
         if (mode != ViaModernMovementPhysics.LEGACY) return ViaModernMovementPhysics.threshold(mode, constant);

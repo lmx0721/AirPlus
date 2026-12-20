@@ -564,6 +564,8 @@ public abstract class MixinEntityPlayerSP extends MixinAbstractClientPlayer {
 
         // Via mixin 注入锚点：本方法被 @Overwrite，无法再向下面的 super 调用点注入。
         ViaHooks.localLivingUpdatePreTravel((EntityPlayerSP) (Object) this);
+        // 1.20+ 服务端的空中加速度当 tick 读取疾跑状态；1.8 的 jumpMovementFactor 慢一 tick。
+        ViaHooks.prepareLiveAirSprintFactor((EntityPlayerSP) (Object) this);
 
         super.onLivingUpdate();
 
@@ -664,12 +666,16 @@ public abstract class MixinEntityPlayerSP extends MixinAbstractClientPlayer {
             }
         }
 
+        final double viaStartX = posX;
+        final double viaStartZ = posZ;
         try {
             // 跨版本：碰撞解算必须交回原生 Entity.moveEntity。via 的现代碰撞/贴边/地形钩子
             // （via.MixinEntityCollisionVia / MixinEntityMovementVia / MixinEntityTerrainVia）全部注入在那里，
             // 本地玩家若在这里再复制一份就会整段绕过它们，落点与残速和服务端预测不一致
             // （高版本连接下落时被服务端拉回）。事件、SafeWalk 与 noClip 仍由本类与原生方法共同保证。
             super.moveEntity(moveX, moveY, moveZ);
+            // 1.20+ 擦墙疾跑规则：按本 tick 解算后的实际水平位移记录轻微碰撞。
+            ViaHooks.recordMinorHorizontalCollision((EntityPlayerSP) (Object) this, viaStartX, viaStartZ);
         } finally {
             stepHeight = nativeStepHeight;
         }

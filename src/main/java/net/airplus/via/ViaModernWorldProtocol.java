@@ -1,5 +1,8 @@
 package net.airplus.via;
 
+import com.google.gson.JsonArray;
+import com.google.gson.JsonParser;
+import com.viaversion.viabackwards.protocol.v1_20to1_19_4.Protocol1_20To1_19_4;
 import com.viaversion.viabackwards.protocol.v26_3to26_2.Protocol26_3To26_2;
 import com.viaversion.viaversion.api.Via;
 import com.viaversion.viaversion.api.connection.*;
@@ -7,14 +10,23 @@ import com.viaversion.viaversion.api.data.entity.EntityTracker;
 import com.viaversion.viaversion.api.minecraft.*;
 import com.viaversion.viaversion.api.minecraft.chunks.*;
 import com.viaversion.viaversion.api.protocol.AbstractProtocol;
+import com.viaversion.viaversion.api.protocol.packet.ClientboundPacketType;
 import com.viaversion.viaversion.api.protocol.packet.State;
 import com.viaversion.viaversion.api.protocol.packet.mapping.*;
 import com.viaversion.viaversion.api.protocol.remapper.PacketHandler;
+import com.viaversion.viaversion.api.protocol.version.ProtocolVersion;
 import com.viaversion.viaversion.api.type.*;
+import com.viaversion.viaversion.api.type.types.chunk.ChunkType1_18;
 import com.viaversion.viaversion.api.type.types.chunk.ChunkType26_1;
+import com.viaversion.viaversion.protocols.v1_19_3to1_19_4.packet.ClientboundPackets1_19_4;
 import com.viaversion.viaversion.protocols.v26_2to26_3.packet.ClientboundPackets26_3;
+import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.lang.reflect.Field;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
 import net.minecraft.client.Minecraft;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.util.BlockPos;
@@ -24,39 +36,115 @@ import net.minecraft.world.World;
 public final class ViaModernWorldProtocol {
     private static boolean installed;
     private static final ThreadLocal<Snapshot> RENDER_SOURCE=new ThreadLocal<Snapshot>();
+    private static volatile int[] stateMap120;
     private ViaModernWorldProtocol() { }
     static void install() throws ReflectiveOperationException {
         if(installed)return;
+        install263();
+        install120();
+        installed=true;
+    }
+    private static void install263() throws ReflectiveOperationException {
         Protocol26_3To26_2 protocol=Via.getManager().getProtocolManager().getProtocol(Protocol26_3To26_2.class);
-        Field field=AbstractProtocol.class.getDeclaredField("clientboundMappings");field.setAccessible(true);
-        PacketMappings mappings=(PacketMappings)field.get(protocol);
-        observe(mappings,ClientboundPackets26_3.LEVEL_CHUNK_WITH_LIGHT,wrapper->{
+        PacketMappings mappings=mappings(protocol);
+        Predicate<UserConnection> gate=ViaNativePlayerState::usesModernCollisionShapes;
+        observe(protocol,mappings,ClientboundPackets26_3.LEVEL_CHUNK_WITH_LIGHT,gate,wrapper->{
             EntityTracker tracker=wrapper.user().getEntityTracker(Protocol26_3To26_2.class);
             int sections=tracker.currentWorldSectionHeight();
             if(sections<=0)return;
             Type<Chunk> type=new ChunkType26_1(sections,bits(protocol.getMappingData().getBlockStateMappings().size()),bits(tracker.biomesSent()));
             Chunk chunk=wrapper.passthrough(type);
-            capture(storage(wrapper.user()),chunk,tracker.currentMinY()>>4);
+            capture(storage(wrapper.user()),chunk,tracker.currentMinY()>>4,null);
             invalidate(wrapper.user(),(chunk.getX()<<4)-1,0,(chunk.getZ()<<4)-1,(chunk.getX()<<4)+16,255,(chunk.getZ()<<4)+16);
         });
-        observe(mappings,ClientboundPackets26_3.BLOCK_UPDATE,wrapper->{
+        observe(protocol,mappings,ClientboundPackets26_3.BLOCK_UPDATE,gate,wrapper->{
             BlockPosition pos=wrapper.passthrough(Types.BLOCK_POSITION1_14);
             storage(wrapper.user()).set(pos.x(),pos.y(),pos.z(),wrapper.passthrough(Types.VAR_INT));
             invalidate(wrapper.user(),pos.x()-1,pos.y()-1,pos.z()-1,pos.x()+1,pos.y()+1,pos.z()+1);
         });
-        observe(mappings,ClientboundPackets26_3.SECTION_BLOCKS_UPDATE,wrapper->{
+        observe(protocol,mappings,ClientboundPackets26_3.SECTION_BLOCKS_UPDATE,gate,wrapper->{
             long section=wrapper.passthrough(Types.LONG);
             int x=(int)(section>>42),y=(int)(section<<44>>44),z=(int)(section<<22>>42);
-            storage(wrapper.user()).setSection(x,y,z,wrapper.passthrough(Types.VAR_LONG_BLOCK_CHANGE_ARRAY));
+            storage(wrapper.user()).setSection(x,y,z,wrapper.passthrough(Types.VAR_LONG_BLOCK_CHANGE_ARRAY),null);
             invalidate(wrapper.user(),(x<<4)-1,(y<<4)-1,(z<<4)-1,(x<<4)+16,(y<<4)+16,(z<<4)+16);
         });
-        observe(mappings,ClientboundPackets26_3.FORGET_LEVEL_CHUNK,wrapper->{
+        observe(protocol,mappings,ClientboundPackets26_3.FORGET_LEVEL_CHUNK,gate,wrapper->{
             ChunkPosition pos=wrapper.passthrough(Types.CHUNK_POSITION);
             storage(wrapper.user()).unload(pos.chunkX(),pos.chunkZ());
         });
-        observe(mappings,ClientboundPackets26_3.LOGIN,wrapper->storage(wrapper.user()).clear());
-        observe(mappings,ClientboundPackets26_3.RESPAWN,wrapper->storage(wrapper.user()).clear());
-        installed=true;
+        observe(protocol,mappings,ClientboundPackets26_3.LOGIN,gate,wrapper->storage(wrapper.user()).clear());
+        observe(protocol,mappings,ClientboundPackets26_3.RESPAWN,gate,wrapper->storage(wrapper.user()).clear());
+    }
+    /** 1.20/1.20.1 (protocol 763) speaks the same chunk and block update shapes as 1.19.4. */
+    private static void install120() {
+        try {
+            Protocol1_20To1_19_4 protocol=Via.getManager().getProtocolManager().getProtocol(Protocol1_20To1_19_4.class);
+            if(protocol==null)return;
+            int[] map=stateMap120();
+            if(map==null){ViaClient.LOGGER.error("Missing 1.20 state map; 1.20 keeps ViaBackwards' block stand-ins");return;}
+            PacketMappings mappings=mappings(protocol);
+            Predicate<UserConnection> gate=ViaModernWorldProtocol::is120Connection;
+            observe(protocol,mappings,ClientboundPackets1_19_4.LEVEL_CHUNK_WITH_LIGHT,gate,wrapper->{
+                EntityTracker tracker=wrapper.user().getEntityTracker(Protocol1_20To1_19_4.class);
+                if(tracker==null)return;
+                int sections=tracker.currentWorldSectionHeight();
+                if(sections<=0)return;
+                Type<Chunk> type=new ChunkType1_18(sections,bits(protocol.getMappingData().getBlockStateMappings().size()),bits(tracker.biomesSent()));
+                Chunk chunk=wrapper.passthrough(type);
+                int minSection=tracker.currentMinY()>>4;
+                capture(storage(wrapper.user()),chunk,minSection,map);
+                int minY=minSection<<4,maxY=((minSection+sections)<<4)-1;
+                invalidate(wrapper.user(),(chunk.getX()<<4)-1,minY,(chunk.getZ()<<4)-1,(chunk.getX()<<4)+16,maxY,(chunk.getZ()<<4)+16);
+            });
+            observe(protocol,mappings,ClientboundPackets1_19_4.BLOCK_UPDATE,gate,wrapper->{
+                BlockPosition pos=wrapper.passthrough(Types.BLOCK_POSITION1_14);
+                storage(wrapper.user()).set(pos.x(),pos.y(),pos.z(),mapState(map,wrapper.passthrough(Types.VAR_INT)));
+                invalidate(wrapper.user(),pos.x()-1,pos.y()-1,pos.z()-1,pos.x()+1,pos.y()+1,pos.z()+1);
+            });
+            observe(protocol,mappings,ClientboundPackets1_19_4.SECTION_BLOCKS_UPDATE,gate,wrapper->{
+                long section=wrapper.passthrough(Types.LONG);
+                int x=(int)(section>>42),y=(int)(section<<44>>44),z=(int)(section<<22>>42);
+                storage(wrapper.user()).setSection(x,y,z,wrapper.passthrough(Types.VAR_LONG_BLOCK_CHANGE_ARRAY),map);
+                invalidate(wrapper.user(),(x<<4)-1,(y<<4)-1,(z<<4)-1,(x<<4)+16,(y<<4)+16,(z<<4)+16);
+            });
+            observe(protocol,mappings,ClientboundPackets1_19_4.FORGET_LEVEL_CHUNK,gate,wrapper->{
+                // 1.20/1.20.1 still sends two ints; Types.CHUNK_POSITION is the 1.20.2+ long form and
+                // would leave a ChunkPosition value in the wrapper that lower protocols cannot read.
+                int x=wrapper.passthrough(Types.INT);
+                int z=wrapper.passthrough(Types.INT);
+                storage(wrapper.user()).unload(x,z);
+            });
+            observe(protocol,mappings,ClientboundPackets1_19_4.LOGIN,gate,wrapper->storage(wrapper.user()).clear());
+            observe(protocol,mappings,ClientboundPackets1_19_4.RESPAWN,gate,wrapper->storage(wrapper.user()).clear());
+        } catch (Throwable failure) {
+            ViaClient.LOGGER.error("Modern world visuals for 1.20 could not be installed", failure);
+        }
+    }
+    private static boolean is120Connection(UserConnection connection) {
+        ProtocolVersion target=connection==null?null:connection.getProtocolInfo().serverProtocolVersion();
+        return ViaNativePlayerState.usesModernCollisionShapes(connection)
+                && target!=null && target.getVersion()==ProtocolVersion.v1_20.getVersion();
+    }
+    private static PacketMappings mappings(AbstractProtocol<?, ?, ?, ?> protocol) throws ReflectiveOperationException {
+        Field field=AbstractProtocol.class.getDeclaredField("clientboundMappings");field.setAccessible(true);
+        return (PacketMappings)field.get(protocol);
+    }
+    /** 1.20/1.20.1 source state ids mapped to their canonical 26.3 state ids. */
+    private static int[] stateMap120() {
+        int[] map=stateMap120;if(map!=null)return map;
+        try(InputStream in=ViaModernWorldProtocol.class.getResourceAsStream("/assets/airplus/via/state-map-1.20.json")){
+            if(in==null)return null;
+            JsonArray array=new JsonParser().parse(new InputStreamReader(in,StandardCharsets.UTF_8)).getAsJsonArray();
+            int[] loaded=new int[array.size()];for(int i=0;i<loaded.length;i++)loaded[i]=array.get(i).getAsInt();
+            stateMap120=loaded;return loaded;
+        } catch (Exception failure) {
+            ViaClient.LOGGER.error("Could not load the 1.20 block state map", failure);return null;
+        }
+    }
+    private static int mapState(int[] map,int state) {
+        if(state<0)return -1;
+        if(map==null)return state<65535?state:-1;
+        return state<map.length?map[state]:-1;
     }
     private static int bits(int count){return 32-Integer.numberOfLeadingZeros(Math.max(1,count-1));}
     /** A changed source state can retain the same legacy proxy, bypassing native render dirtiness. */
@@ -71,7 +159,7 @@ public final class ViaModernWorldProtocol {
     }
     /** Shared by every all-air section; never written to. */
     private static final short[] AIR=new short[4096];
-    static void capture(Storage storage,Chunk chunk,int minSection){
+    static void capture(Storage storage,Chunk chunk,int minSection,int[] map){
         ChunkData data=new ChunkData();ChunkSection[] sections=chunk.getSections();
         for(int y=0;y<sections.length;y++)if(sections[y]!=null){
             DataPalette palette=sections[y].palette(PaletteType.BLOCKS);
@@ -79,18 +167,26 @@ public final class ViaModernWorldProtocol {
             // write copies a section first), which keeps a wide view distance from holding
             // hundreds of megabytes.
             short[] states;
-            if(palette.size()==1&&palette.idByIndex(0)==0)states=AIR;
-            else{states=new short[4096];for(int i=0;i<states.length;i++)states[i]=(short)palette.idAt(i);}
+            int single=palette.size()==1?mapState(map,palette.idByIndex(0)):Integer.MIN_VALUE;
+            if(single==0)states=AIR;
+            else if(single!=Integer.MIN_VALUE){states=new short[4096];Arrays.fill(states,(short)(single<0?65535:single));}
+            else{states=new short[4096];for(int i=0;i<states.length;i++){int state=mapState(map,palette.idAt(i));states[i]=(short)(state<0?65535:state);}}
             data.sections.put(y+minSection,states);
         }
         storage.replace(chunk.getX(),chunk.getZ(),data);
     }
-    private static void observe(PacketMappings mappings,ClientboundPackets26_3 type,PacketHandler observer){
+    private static void observe(AbstractProtocol<?, ?, ?, ?> protocol,PacketMappings mappings,ClientboundPacketType type,
+                                Predicate<UserConnection> gate,PacketHandler observer){
         PacketMapping mapping=mappings.mappedPacket(State.PLAY,type.getId());
+        if(mapping==null){
+            // Not every protocol explicitly maps packets it leaves alone (e.g. chunk unload).
+            protocol.registerClientbound(State.PLAY,type,wrapper->{});
+            mapping=mappings.mappedPacket(State.PLAY,type.getId());
+        }
         if(mapping==null)throw new IllegalStateException("Missing world mapping "+type);
         PacketHandler original=mapping.handler();
         mapping.setHandler(wrapper->{
-            if(ViaNativePlayerState.usesModernCollisionShapes(wrapper.user())){observer.handle(wrapper);wrapper.resetReader();}
+            if(gate.test(wrapper.user())){observer.handle(wrapper);wrapper.resetReader();}
             if(original!=null)original.handle(wrapper);
         });
     }
@@ -200,18 +296,22 @@ public final class ViaModernWorldProtocol {
             }
             return result;
         }
-        synchronized void setSection(int x,int y,int z,BlockChangeRecord[] updates){
+        synchronized void setSection(int x,int y,int z,BlockChangeRecord[] updates,int[] map){
             ChunkData chunk=chunks.computeIfAbsent(ChunkPosition.chunkKey(x,z),key->new ChunkData());
             short[] previous=chunk.sections.get(y),section=previous==null?new short[4096]:previous.clone();
-            if(previous==null)java.util.Arrays.fill(section,(short)65535);
-            for(BlockChangeRecord record:updates){int state=record.getBlockId();if(state>=0&&state<65535)section[ChunkSection.index(record.getSectionX(),record.getSectionY(),record.getSectionZ())]=(short)state;}
+            if(previous==null)Arrays.fill(section,(short)65535);
+            for(BlockChangeRecord record:updates){
+                int state=mapState(map,record.getBlockId());
+                section[ChunkSection.index(record.getSectionX(),record.getSectionY(),record.getSectionZ())]=(short)(state<0?65535:state);
+            }
             chunk.sections.put(y,section);
         }
         synchronized void set(int x,int y,int z,int state){
-            if(state<0||state>=65535)return;
+            if(state>=65535)return;
+            if(state<0)state=65535;
             ChunkData c=chunks.computeIfAbsent(ChunkPosition.chunkKey(x>>4,z>>4),key->new ChunkData());
             short[] section=c.sections.get(y>>4);
-            if(section==null){section=new short[4096];java.util.Arrays.fill(section,(short)65535);}else section=section.clone();
+            if(section==null){section=new short[4096];Arrays.fill(section,(short)65535);}else section=section.clone();
             section[ChunkSection.index(x&15,y&15,z&15)]=(short)state;c.sections.put(y>>4,section);
         }
         /** A packet replaces a section token even when it confirms the same numerical state.

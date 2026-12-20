@@ -38,6 +38,8 @@ import net.airplus.utils.rotation.RotationUtils.setTargetRotation
 import net.airplus.utils.rotation.RotationUtils.toRotation
 import net.airplus.utils.simulation.SimulatedPlayer
 import net.airplus.utils.timing.*
+import net.airplus.via.ViaOffhandBridge
+import net.airplus.via.ViaOffhandState
 import net.minecraft.block.BlockBush
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats
 import net.minecraft.client.settings.GameSettings
@@ -786,12 +788,17 @@ object Scaffold : Module("Scaffold", Category.WORLD, Keyboard.KEY_I) {
         val player = mc.thePlayer ?: return
         val holdingItem = player.heldItem?.item is ItemBlock
 
-        if (!holdingItem && (autoBlock == "Off" || InventoryUtils.findBlockInHotbar() == null)) {
+        if (!holdingItem && offhandBlockStack() == null &&
+            (autoBlock == "Off" || InventoryUtils.findBlockInHotbar() == null)
+        ) {
             return
         }
 
         findBlock(scaffoldMode == "Expand" && expandLength > 1, searchMode == "Area")
     }
+
+    /** 副手槽位（Via 现代连接）中可作为脚手架方块的物品堆 */
+    private fun offhandBlockStack(): ItemStack? = InventoryUtils.offhandBlockStack()
 
     /**
      * Clutch 坠落保命（迁移自 Leader-Lite）：
@@ -998,41 +1005,59 @@ object Scaffold : Module("Scaffold", Category.WORLD, Keyboard.KEY_I) {
         val currentSlot = SilentHotbar.currentSlot
 
         var stack = player.hotBarSlot(currentSlot).stack
+        var useOffhand = false
 
         //TODO: blacklist more blocks than only bushes
         val heldStack = stack
         val heldBlock = heldStack?.item as? ItemBlock
         if (heldStack == null || heldBlock == null || heldBlock.block is BlockBush || heldBlock.block in InventoryUtils.BLOCK_BLACKLIST || heldStack.stackSize <= 0 || sortByHighestAmount || earlySwitch) {
             val blockSlot = if (sortByHighestAmount) {
-                InventoryUtils.findLargestBlockStackInHotbar() ?: return false
+                InventoryUtils.findLargestBlockStackInHotbar()
             } else if (earlySwitch) {
                 InventoryUtils.findBlockStackInHotbarGreaterThan(amountBeforeSwitch)
-                    ?: InventoryUtils.findBlockInHotbar() ?: return false
+                    ?: InventoryUtils.findBlockInHotbar()
             } else {
-                InventoryUtils.findBlockInHotbar() ?: return false
+                InventoryUtils.findBlockInHotbar()
             }
 
-            stack = player.hotBarSlot(blockSlot).stack
+            if (blockSlot != null) {
+                stack = player.hotBarSlot(blockSlot).stack
 
-            // Check if block is placeable on target side before switching slots
-            if ((stack.item as? ItemBlock)?.canPlaceBlockOnSide(
-                    world, placeInfo.blockPos, placeInfo.enumFacing, player, stack
-                ) == false
-            ) {
-                return false
-            }
+                // Check if block is placeable on target side before switching slots
+                if ((stack.item as? ItemBlock)?.canPlaceBlockOnSide(
+                        world, placeInfo.blockPos, placeInfo.enumFacing, player, stack
+                    ) == false
+                ) {
+                    return false
+                }
 
-            if (autoBlock != "Off") {
-                SilentHotbar.selectSlotSilently(this, blockSlot, render = autoBlock == "Pick", resetManually = true)
+                if (autoBlock != "Off") {
+                    SilentHotbar.selectSlotSilently(this, blockSlot, render = autoBlock == "Pick", resetManually = true)
+                }
+            } else {
+                // 快捷栏无可用方块时，使用副手槽位中的方块
+                stack = offhandBlockStack() ?: return false
+                useOffhand = true
+
+                if ((stack.item as? ItemBlock)?.canPlaceBlockOnSide(
+                        world, placeInfo.blockPos, placeInfo.enumFacing, player, stack
+                    ) == false
+                ) {
+                    return false
+                }
             }
         }
 
-        val placed = tryToPlaceBlock(stack, placeInfo.blockPos, placeInfo.enumFacing, placeInfo.vec3)
+        val placed = if (useOffhand) {
+            tryToPlaceBlockOffhand(stack, placeInfo.blockPos, placeInfo.enumFacing, placeInfo.vec3)
+        } else {
+            tryToPlaceBlock(stack, placeInfo.blockPos, placeInfo.enumFacing, placeInfo.vec3)
+        }
 
-        if (autoBlock == "Switch") SilentHotbar.resetSlot(this, true)
+        if (!useOffhand && autoBlock == "Switch") SilentHotbar.resetSlot(this, true)
 
         // Since we violate vanilla slot switch logic if we send the packets now, we arrange them for the next tick
-        findBlockToSwitchNextTick(stack)
+        if (!useOffhand) findBlockToSwitchNextTick(stack)
 
         if (trackCPS) {
             CPSCounter.registerClick(CPSCounter.MouseButton.RIGHT)
@@ -1045,10 +1070,17 @@ object Scaffold : Module("Scaffold", Category.WORLD, Keyboard.KEY_I) {
         val player = mc.thePlayer ?: return
         val world = mc.theWorld ?: return
 
-        val stack = player.hotBarSlot(SilentHotbar.currentSlot).stack ?: return
+        var stack = player.hotBarSlot(SilentHotbar.currentSlot).stack
+        var useOffhand = false
 
-        if (stack.item !is ItemBlock || InventoryUtils.BLOCK_BLACKLIST.contains((stack.item as ItemBlock).block)) {
-            return
+        if (stack == null || stack.item !is ItemBlock || InventoryUtils.BLOCK_BLACKLIST.contains((stack.item as ItemBlock).block)) {
+            val offhand = offhandBlockStack()
+            if (offhand != null) {
+                stack = offhand
+                useOffhand = true
+            } else {
+                return
+            }
         }
 
         raytrace ?: return
@@ -1075,10 +1107,14 @@ object Scaffold : Module("Scaffold", Category.WORLD, Keyboard.KEY_I) {
             return
         }
 
-        tryToPlaceBlock(stack, raytrace.blockPos, raytrace.sideHit, raytrace.hitVec, attempt = true) { onSuccess() }
+        if (useOffhand) {
+            tryToPlaceBlockOffhand(stack, raytrace.blockPos, raytrace.sideHit, raytrace.hitVec, attempt = true) { onSuccess() }
+        } else {
+            tryToPlaceBlock(stack, raytrace.blockPos, raytrace.sideHit, raytrace.hitVec, attempt = true) { onSuccess() }
+        }
 
         // Since we violate vanilla slot switch logic if we send the packets now, we arrange them for the next tick
-        if (lastClick) {
+        if (lastClick && !useOffhand) {
             findBlockToSwitchNextTick(stack)
         }
 
@@ -1682,6 +1718,38 @@ object Scaffold : Module("Scaffold", Category.WORLD, Keyboard.KEY_I) {
         }
 
         blocksUntilAxisChange++
+    }
+
+    private fun tryToPlaceBlockOffhand(
+        stack: ItemStack, clickPos: BlockPos, side: EnumFacing, hitVec: Vec3, attempt: Boolean = false,
+        onSuccess: () -> Unit = { }
+    ): Boolean {
+        val thePlayer = mc.thePlayer ?: return false
+
+        if (!ViaOffhandBridge.useOnBlock(thePlayer, clickPos, side, hitVec)) return false
+
+        lastPlaceTick = thePlayer.ticksExisted
+
+        if (!attempt) {
+            delayTimer.reset()
+
+            if (thePlayer.onGround) {
+                thePlayer.motionX *= speedModifier
+                thePlayer.motionZ *= speedModifier
+            }
+        }
+
+        if (isManualJumpOptionActive) blocksPlacedUntilJump++
+
+        updatePlacedBlocksForTelly()
+
+        placeRotation = null
+
+        placedBlocksWithoutEagle++
+
+        onSuccess()
+
+        return true
     }
 
     private fun tryToPlaceBlock(

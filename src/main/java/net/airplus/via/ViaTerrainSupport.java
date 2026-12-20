@@ -85,6 +85,22 @@ public final class ViaTerrainSupport {
                 && state.trackedY == entity.posY && state.trackedZ == entity.posZ && state.minorHorizontalCollision;
     }
 
+    /** 1.20+ LocalPlayer's eight-degree grazing rule, using the tick's resolved horizontal movement. */
+    public static void recordMinorHorizontalCollision(Entity entity, boolean horizontalCollision,
+                                                      double resolvedX, double resolvedZ) {
+        ViaTerrainSupportAccess.State state = ViaTerrainSupportAccess.of(entity);
+        if (state == null) return;
+        state.initialized = true;
+        state.world = entity.worldObj;
+        state.trackedX = entity.posX;
+        state.trackedY = entity.posY;
+        state.trackedZ = entity.posZ;
+        state.minorHorizontalCollision = horizontalCollision && entity instanceof EntityLivingBase
+                && ViaModernCollisionPhysics.minorHorizontalCollision(entity.rotationYaw,
+                        ((EntityLivingBase) entity).moveStrafing, ((EntityLivingBase) entity).moveForward,
+                        resolvedX, resolvedZ);
+    }
+
     public static float speedFactor(Entity entity) {
         // Player.getBlockSpeedFactor bypasses honey/soul-sand slowdown while gliding or flying.
         if(entity instanceof net.minecraft.entity.player.EntityPlayer) {

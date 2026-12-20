@@ -7,7 +7,10 @@ package net.airplus.features.module.modules.render
 
 import net.airplus.features.module.Module
 import net.airplus.features.module.ModuleManager
+import net.airplus.features.module.modules.music.MusicHub
 import net.airplus.features.module.modules.player.Blink
+import net.airplus.via.ViaOffhandBridge
+import net.airplus.via.ViaOffhandState
 import net.airplus.ui.font.Fonts
 import net.airplus.utils.client.MinecraftInstance
 import net.airplus.utils.render.HudBlur
@@ -84,7 +87,7 @@ object DynamicIsland : MinecraftInstance {
     private val ipText get() = Island.ip
 
     // ===== 界面状态 =====
-    private enum class Screen { IDLE, SCAFFOLD, NOTIFY, TABLIST, BLINK, CHEST, GAPPLE }
+    private enum class Screen { IDLE, SCAFFOLD, NOTIFY, TABLIST, BLINK, CHEST, GAPPLE, MUSIC }
 
     private class Notice(
         val moduleName: String,
@@ -116,6 +119,12 @@ object DynamicIsland : MinecraftInstance {
 
     // Gapple 面板（进度目标由 Island 的进食进度计算提供）
     private var animatedGapple = 0F
+
+    // 音乐面板进度（平滑跟随播放进度）
+    private var animatedMusicProgress = 0F
+    // 音乐歌词切换动画状态
+    private var lastMusicLyric = ""
+    private var lyricChangeTime = 0L
 
     private var screenWidth = 0
 
@@ -159,9 +168,12 @@ object DynamicIsland : MinecraftInstance {
     private val BLINK_H = 40F
     private val GAPPLE_W = 190F
     private val GAPPLE_H = 40F
+    private val MUSIC_W = 200F
+    private val MUSIC_H = 40F
     private val CHEST_SLOT = 18F
-    private val CHEST_PADDING = 10F
-    private val CHEST_HEADER = 22F
+    private val CHEST_GAP = 2F
+    private val CHEST_PADDING = 12F
+    private val CHEST_HEADER = 34F
     private val NOTIFY_ROW_H = 28F
     private val NOTIFY_PILL_W = 26F
     private val NOTIFY_PILL_H = 14F
@@ -227,6 +239,9 @@ object DynamicIsland : MinecraftInstance {
         val chestSlots = if (chestContainer != null) {
             chestContainer.inventorySlots.filter { it.inventory != mc.thePlayer?.inventory }
         } else emptyList()
+        val chestTitle = (chestContainer as? ContainerChest)
+            ?.lowerChestInventory?.displayName?.formattedText?.trim().orEmpty()
+            .ifEmpty { "Chest" }
 
         val sr = ScaledResolution(mc)
         screenWidth = sr.scaledWidth
@@ -260,15 +275,21 @@ object DynamicIsland : MinecraftInstance {
         val chestOn = Island.ChestTheme && chestSlots.isNotEmpty()
         val gappleOn = Island.showGappleProgress && animatedGapple > 0.01F
         val blinkOn = Island.blinkPanelCheck && blinkModuleRef?.state == true
+        val musicOn = MusicHub.isCurrentlyPlaying &&
+            (MusicHub.currentLyricDisplay.isNotEmpty() || MusicHub.currentMusicName != "None")
+        val musicProgressTarget = if (musicOn) MusicHub.progress.coerceIn(0F, 1F) else 0F
+        animatedMusicProgress += (musicProgressTarget - animatedMusicProgress) * (1F - exp(-10F * dt))
+        animatedMusicProgress = animatedMusicProgress.coerceIn(0F, 1F)
         val notifyOn = notifyCheck && visibleNotices.isNotEmpty()
 
-        // 优先级：TAB 列表 > Scaffold > 开箱 > 金苹果 > Blink > 模块开关通知
+        // 优先级：TAB 列表 > Scaffold > 开箱 > 金苹果 > Blink > 音乐 > 模块开关通知
         val screen = when {
             tabDown && players.isNotEmpty() -> Screen.TABLIST
             scaffoldOn -> Screen.SCAFFOLD
             chestOn -> Screen.CHEST
             gappleOn -> Screen.GAPPLE
             blinkOn -> Screen.BLINK
+            musicOn -> Screen.MUSIC
             notifyOn -> Screen.NOTIFY
             else -> Screen.IDLE
         }
@@ -279,9 +300,11 @@ object DynamicIsland : MinecraftInstance {
             Screen.SCAFFOLD -> SCAFFOLD_W to SCAFFOLD_H
             Screen.BLINK -> BLINK_W to BLINK_H
             Screen.GAPPLE -> GAPPLE_W to GAPPLE_H
+            Screen.MUSIC -> MUSIC_W to MUSIC_H
             Screen.CHEST -> {
                 val rows = (chestSlots.size + 8) / 9
-                (9 * CHEST_SLOT + CHEST_PADDING * 2F) to (CHEST_HEADER + rows * CHEST_SLOT + CHEST_PADDING)
+                (9 * CHEST_SLOT + 8 * CHEST_GAP + CHEST_PADDING * 2F) to
+                        (CHEST_HEADER + rows * CHEST_SLOT + (rows - 1).coerceAtLeast(0) * CHEST_GAP + CHEST_PADDING)
             }
             Screen.NOTIFY -> max(150F, notifyContentWidth(visibleNotices)) to
                     (visibleNotices.size * NOTIFY_ROW_H + 8F)
@@ -321,10 +344,10 @@ object DynamicIsland : MinecraftInstance {
             Island.EmbeddedStencil.write(false)
             RenderUtils.drawRoundedRect(animX, animY, animX + animW, animY + animH, Color.WHITE.rgb, animRadius)
             Island.EmbeddedStencil.erase(true)
-            renderContent(screen, targetX, targetY, targetW, targetH, players, visibleNotices, chestSlots, nowMs)
+            renderContent(screen, targetX, targetY, targetW, targetH, players, visibleNotices, chestSlots, chestTitle, nowMs)
         } catch (e: Exception) {
             Island.EmbeddedStencil.dispose()
-            renderContent(screen, targetX, targetY, targetW, targetH, players, visibleNotices, chestSlots, nowMs)
+            renderContent(screen, targetX, targetY, targetW, targetH, players, visibleNotices, chestSlots, chestTitle, nowMs)
         } finally {
             Island.EmbeddedStencil.dispose()
         }
@@ -356,6 +379,9 @@ object DynamicIsland : MinecraftInstance {
         scaffoldWasActive = false
         animatedRemain = 1F
         animatedGapple = 0F
+        animatedMusicProgress = 0F
+        lastMusicLyric = ""
+        lyricChangeTime = 0L
         lastFrameNanos = 0L
     }
 
@@ -454,7 +480,8 @@ object DynamicIsland : MinecraftInstance {
     // ===== 内容分发 =====
     private fun renderContent(
         screen: Screen, x: Float, y: Float, w: Float, h: Float,
-        players: List<NetworkPlayerInfo>, rows: List<Notice>, chestSlots: List<Slot>, nowMs: Long
+        players: List<NetworkPlayerInfo>, rows: List<Notice>, chestSlots: List<Slot>,
+        chestTitle: String, nowMs: Long
     ) {
         when (screen) {
             Screen.IDLE -> renderIdle(x, y, w, h)
@@ -463,7 +490,8 @@ object DynamicIsland : MinecraftInstance {
             Screen.TABLIST -> renderTabList(x, y, w, h, players)
             Screen.BLINK -> renderBlink(x, y, w, h)
             Screen.GAPPLE -> renderGapple(x, y, w, h)
-            Screen.CHEST -> renderChest(x, y, w, h, chestSlots)
+            Screen.CHEST -> renderChest(x, y, w, h, chestSlots, chestTitle)
+            Screen.MUSIC -> renderMusic(x, y, w, h, nowMs)
         }
     }
 
@@ -672,38 +700,184 @@ object DynamicIsland : MinecraftInstance {
         }
     }
 
-    // ===== 开箱界面 =====
-    private fun renderChest(x: Float, y: Float, w: Float, h: Float, slots: List<Slot>) {
+    // ===== 音乐界面 =====
+    // 按设计稿：200×40 胶囊，左侧 28×28 小圆角封面，右侧三行（歌名+歌手 / 歌词 / 进度条+白点）
+    private fun renderMusic(x: Float, y: Float, w: Float, h: Float, nowMs: Long) {
         val titleFont = Fonts.fontSemibold35
         val font = Fonts.fontRegular30
-        val titleCy = y + 11F
-        titleFont.drawString(
-            "Chest", x + CHEST_PADDING,
-            titleCy - titleFont.visualLineHeight / 2F + 2.75F, accentColor.rgb
+        val p = animatedMusicProgress.coerceIn(0F, 1F)
+
+        val musicName = MusicHub.currentMusicName.let { if (it == "None" || it == "无") "" else it }
+        val lyric = MusicHub.currentLyricDisplay
+        val artist = MusicHub.currentArtist
+        val displayTitle = musicName.ifEmpty { lyric.ifEmpty { "Music" } }
+
+        // 布局常量（对应设计稿 CSS 变量）
+        val padX = 9F
+        val padY = 6F
+        val coverSize = 28F
+        val coverRadius = 5F
+        val gap = 8F
+
+        // 左侧方形专辑封面（小圆角，占位底 + 细描边）
+        val coverX = x + padX
+        val coverY = y + padY
+        RenderUtils.drawRoundedRect(
+            coverX, coverY, coverX + coverSize, coverY + coverSize,
+            Color(accentColor.red, accentColor.green, accentColor.blue, 36).rgb, coverRadius
         )
-        val countText = "${slots.size} items"
+        val coverTexture = Island.MusicCoverCache.get(MusicHub.currentCoverUrl)
+        GlStateManager.enableTexture2D()
+        if (coverTexture != null) {
+            GlStateManager.color(1F, 1F, 1F, 1F)
+            drawImage(coverTexture, coverX, coverY, coverSize.toInt(), coverSize.toInt(), Color.WHITE, coverRadius)
+        } else {
+            val iconSz = 17
+            drawImage(
+                ResourceLocation("airplus/watermark_images/music.png"),
+                (coverX + (coverSize - iconSz) / 2F).toInt(),
+                (coverY + (coverSize - iconSz) / 2F).toInt(),
+                iconSz, iconSz, accentColor
+            )
+        }
+        GlStateManager.disableTexture2D()
+        GlStateManager.color(1F, 1F, 1F, 1F)
+        RenderUtils.drawRoundedBorderRect(
+            coverX, coverY, coverX + coverSize, coverY + coverSize,
+            0.5F, Color(0, 0, 0, 0).rgb, Color(255, 255, 255, 16).rgb, coverRadius
+        )
+
+        // 右侧文本列：与封面等高（28px），歌名贴顶、歌词居中偏下、进度条贴底
+        val metaLeft = coverX + coverSize + gap
+        val metaRight = x + w - padX
+        val metaTop = y + padY
+        val metaW = (metaRight - metaLeft).coerceAtLeast(1F)
+        val titleCy = metaTop + 5.5F
+        val lyricCy = metaTop + 18F
+        val barY = metaTop + 25F
+        val barH = 3F
+
+        // 歌名（主题色 + 柔光）· 歌手（半透明白，同行）
+        val titleBase = titleCy - titleFont.visualLineHeight / 2F + 2.75F
+        val nameText = truncateText(displayTitle, titleFont, metaW)
+        val nameW = titleFont.getStringWidth(nameText).toFloat()
+        drawGlowText(nameText, metaLeft, titleBase, accentColor)
+        if (artist.isNotEmpty()) {
+            val artistText = truncateText(" · $artist", titleFont, (metaRight - (metaLeft + nameW)).coerceAtLeast(0F))
+            if (artistText.isNotEmpty()) {
+                titleFont.drawString(artistText, metaLeft + nameW, titleBase, Color(255, 255, 255, 140).rgb)
+            }
+        }
+
+        // 歌词行：切换时淡入 + 轻微上移（0.45s ease-out）
+        if (lyric.isNotEmpty()) {
+            if (lyric != lastMusicLyric) {
+                lastMusicLyric = lyric
+                lyricChangeTime = nowMs
+            }
+            val t = ((nowMs - lyricChangeTime) / 450F).coerceIn(0F, 1F)
+            val eased = easeOutCubic(t)
+            val lyricAlpha = (140F * eased).toInt().coerceIn(0, 255)
+            val yOff = (1F - eased) * 3F
+            font.drawString(
+                truncateText(lyric, font, metaW),
+                metaLeft, lyricCy - font.visualLineHeight / 2F + 2.75F + yOff,
+                Color(255, 255, 255, lyricAlpha).rgb
+            )
+        } else {
+            lastMusicLyric = ""
+        }
+
+        // 进度条（位于文本列内，不再是整条胶囊底部）
+        val barLeft = metaLeft
+        val barRight = metaRight
+        val barRadius = barH / 2F
+        RenderUtils.drawRoundedRect(barLeft, barY, barRight, barY + barH, Color(255, 255, 255, 41).rgb, barRadius)
+        if (p > 0.005F) {
+            val fillRight = barLeft + (barRight - barLeft) * p
+            // 填充柔光
+            RenderUtils.drawRoundedRect(
+                barLeft, barY - 1F, fillRight, barY + barH + 1F,
+                fade(accentColor, 0.22F).rgb, barRadius + 1F
+            )
+            RenderUtils.drawRoundedRect(barLeft, barY, fillRight, barY + barH, accentColor.rgb, barRadius)
+        }
+    }
+
+    /** 带柔光的文字：先铺一圈低透明度主题色偏移字，再画主体 */
+    private fun drawGlowText(text: String, x: Float, y: Float, color: Color) {
+        if (text.isEmpty()) return
+        val font = Fonts.fontSemibold35
+        val glow = fade(color, 0.22F).rgb
+        font.drawString(text, x - 0.6F, y, glow)
+        font.drawString(text, x + 0.6F, y, glow)
+        font.drawString(text, x, y - 0.5F, glow)
+        font.drawString(text, x, y + 0.5F, glow)
+        font.drawString(text, x, y, color.rgb)
+    }
+
+    // ===== 开箱界面 =====
+    private fun renderChest(x: Float, y: Float, w: Float, h: Float, slots: List<Slot>, title: String) {
+        val titleFont = Fonts.fontSemibold35
+        val font = Fonts.fontRegular30
+        val headerCy = y + 16F
+        val filled = slots.count { it.stack != null && it.stack.stackSize > 0 }
+
+        // 左侧图标瓦片 + 手绘箱子图标
+        RenderUtils.drawRoundedRect(
+            x + CHEST_PADDING, headerCy - 7F, x + CHEST_PADDING + 14F, headerCy + 7F,
+            Color(accentColor.red, accentColor.green, accentColor.blue, 40).rgb, 4.5F
+        )
+        drawChestIcon(x + CHEST_PADDING + 7F, headerCy, accentColor)
+
+        // 右侧数量胶囊
+        val pillText = "$filled / ${slots.size}"
+        val pillTextW = font.getStringWidth(pillText).toFloat()
+        val pillW = pillTextW + 12F
+        val pillH = 14F
+        val pillX = x + w - CHEST_PADDING - pillW
+        val pillY = headerCy - pillH / 2F
+        RenderUtils.drawRoundedRect(
+            pillX, pillY, pillX + pillW, pillY + pillH,
+            Color(accentColor.red, accentColor.green, accentColor.blue, 36).rgb, pillH / 2F
+        )
         font.drawString(
-            countText, x + w - CHEST_PADDING - font.getStringWidth(countText),
-            titleCy - font.visualLineHeight / 2F + 2.75F, muted.rgb
+            pillText, pillX + 6F,
+            pillY + (pillH - font.visualLineHeight) / 2F + 2.2F, accentColor.rgb
         )
+
+        // 标题（容器名）
+        val titleX = x + CHEST_PADDING + 20F
+        titleFont.drawString(
+            truncateText(title, titleFont, (pillX - 8F - titleX).coerceAtLeast(0F)),
+            titleX, headerCy - titleFont.visualLineHeight / 2F + 2.75F, foreground.rgb
+        )
+
+        // 头部与网格之间的细分隔线
+        drawLine(x + CHEST_PADDING, y + 29F, x + w - CHEST_PADDING, y + 29F, Color(255, 255, 255, 22), 1F)
 
         val startX = x + CHEST_PADDING
         val startY = y + CHEST_HEADER
         slots.indices.forEach { i ->
-            val sx = startX + (i % 9) * CHEST_SLOT
-            val sy = startY + (i / 9) * CHEST_SLOT
-            RenderUtils.drawRoundedRect(
-                sx + 1F, sy + 1F, sx + CHEST_SLOT - 1F, sy + CHEST_SLOT - 1F,
-                Color(255, 255, 255, 18).rgb, 3F
-            )
+            val sx = startX + (i % 9) * (CHEST_SLOT + CHEST_GAP)
+            val sy = startY + (i / 9) * (CHEST_SLOT + CHEST_GAP)
+            val occupied = slots[i].stack?.let { it.stackSize > 0 } == true
+            val bg = if (occupied) {
+                Color(accentColor.red, accentColor.green, accentColor.blue, 30)
+            } else {
+                Color(255, 255, 255, 14)
+            }
+            RenderUtils.drawRoundedRect(sx, sy, sx + CHEST_SLOT, sy + CHEST_SLOT, bg.rgb, 4F)
         }
         enableGUIStandardItemLighting()
         GlStateManager.enableTexture2D()
         try {
             slots.forEachIndexed { i, slot ->
                 val stack = slot.stack ?: return@forEachIndexed
-                val ix = (startX + (i % 9) * CHEST_SLOT + 1F).toInt()
-                val iy = (startY + (i / 9) * CHEST_SLOT + 1F).toInt()
+                val sx = startX + (i % 9) * (CHEST_SLOT + CHEST_GAP)
+                val sy = startY + (i / 9) * (CHEST_SLOT + CHEST_GAP)
+                val ix = (sx + 1F).toInt()
+                val iy = (sy + 1F).toInt()
                 mc.renderItem.renderItemAndEffectIntoGUI(stack, ix, iy)
                 mc.renderItem.renderItemOverlays(mc.fontRendererObj, stack, ix, iy)
             }
@@ -711,6 +885,27 @@ object DynamicIsland : MinecraftInstance {
             disableStandardItemLighting()
             GlStateManager.disableTexture2D()
             GlStateManager.color(1F, 1F, 1F, 1F)
+        }
+    }
+
+    /** 开箱界面头部的手绘箱子图标 */
+    private fun drawChestIcon(cx: Float, cy: Float, color: Color) {
+        drawLines(color, 1.1F) {
+            glBegin(GL_LINES)
+            // 箱盖
+            glVertex2f(cx - 4.5F, cy - 4F); glVertex2f(cx + 4.5F, cy - 4F)
+            glVertex2f(cx - 4.5F, cy - 4F); glVertex2f(cx - 4.5F, cy - 1F)
+            glVertex2f(cx + 4.5F, cy - 4F); glVertex2f(cx + 4.5F, cy - 1F)
+            // 箱体
+            glVertex2f(cx - 4.5F, cy - 1F); glVertex2f(cx + 4.5F, cy - 1F)
+            glVertex2f(cx - 4.5F, cy + 4F); glVertex2f(cx + 4.5F, cy + 4F)
+            glVertex2f(cx - 4.5F, cy - 1F); glVertex2f(cx - 4.5F, cy + 4F)
+            glVertex2f(cx + 4.5F, cy - 1F); glVertex2f(cx + 4.5F, cy + 4F)
+            // 锁扣
+            glVertex2f(cx - 1F, cy - 1F); glVertex2f(cx - 1F, cy + 1F)
+            glVertex2f(cx + 1F, cy - 1F); glVertex2f(cx + 1F, cy + 1F)
+            glVertex2f(cx - 1F, cy + 1F); glVertex2f(cx + 1F, cy + 1F)
+            glEnd()
         }
     }
 
@@ -941,9 +1136,21 @@ object DynamicIsland : MinecraftInstance {
                 steadyAngle = PI.toFloat()
             }
             Screen.CHEST -> {
-                targetX = tx + tw - 16F
-                targetY = ty + 11F
-                steadyAngle = 0F
+                centerX = tx + CHEST_PADDING + 7F
+                centerY = ty + 16F
+                radius = 9.5F
+                targetX = centerX + orbitSin * radius
+                targetY = centerY - orbitCos * radius
+                steadyAngle = orbitAngle.toFloat()
+                isOrbit = true
+            }
+            Screen.MUSIC -> {
+                // 白色小球停在文本列内进度条的进度端点
+                val barLeft = tx + 9F + 28F + 8F
+                val barRight = tx + tw - 9F
+                targetX = barLeft + (barRight - barLeft) * animatedMusicProgress.coerceIn(0F, 1F)
+                targetY = ty + 6F + 25F + 1.5F
+                steadyAngle = PI.toFloat()
             }
         }
 
@@ -1000,18 +1207,27 @@ object DynamicIsland : MinecraftInstance {
             if (sqrt(dx * dx + dy * dy) > 0.01F) atan2(dy, dx) else arrowAngle
         } else steadyAngle
 
-        // 飞入胶囊后箭头改为深色，保证在白色滑块上清晰可见
-        arrowColor = if (screen == Screen.NOTIFY && !traveling) notifyArrowColor else accentColor
+        // 飞入胶囊后箭头改为深色，保证在白色滑块上清晰可见；音乐界面为白色小球
+        arrowColor = when {
+            screen == Screen.NOTIFY && !traveling -> notifyArrowColor
+            screen == Screen.MUSIC -> Color.WHITE
+            else -> accentColor
+        }
 
         var diff = desiredAngle - arrowAngle
         diff = ((diff + PI.toFloat()) % (2F * PI.toFloat()) + 2F * PI.toFloat()) % (2F * PI.toFloat()) - PI.toFloat()
         arrowAngle += diff * (1F - exp(-16F * dt))
 
         // 拖尾采样：按时间窗口记录圆点轨迹（高帧率下逐帧采样会因轨迹太短而看不到拖尾）
-        trailPoints.add(TrailPoint(arrowX, arrowY, nowMs))
-        val trailWindowMs = (trailLength * 30F).coerceIn(120F, 2000F).toLong()
-        while (trailPoints.size > 1 && nowMs - trailPoints[0].time > trailWindowMs) trailPoints.removeAt(0)
-        while (trailPoints.size > 240) trailPoints.removeAt(0)
+        // 音乐界面的小球在进度条内移动，不绘制拖尾
+        if (screen == Screen.MUSIC) {
+            trailPoints.clear()
+        } else {
+            trailPoints.add(TrailPoint(arrowX, arrowY, nowMs))
+            val trailWindowMs = (trailLength * 30F).coerceIn(120F, 2000F).toLong()
+            while (trailPoints.size > 1 && nowMs - trailPoints[0].time > trailWindowMs) trailPoints.removeAt(0)
+            while (trailPoints.size > 240) trailPoints.removeAt(0)
+        }
     }
 
     // 当前帧箭头解析信息（drawArrow 使用）
@@ -1029,11 +1245,26 @@ object DynamicIsland : MinecraftInstance {
             drawTrailRibbon(trailPoints, color)
         }
         // 圆点主体（外发光 + 实心），替代原箭头；尺寸由 Island 的 Dot-Size 控制
-        val radius = dotSize * (if (screen == Screen.NOTIFY) 0.75F else 1F)
-        drawDot(arrowX, arrowY, radius, color)
-        if (screen == Screen.SCAFFOLD) {
-            // 落点在进度条上时补一个柔光点，强化「插入」感
-            drawCircleFilled(arrowX, arrowY, dotSize * 0.5F, fade(color, 0.65F))
+        val radius = dotSize * when (screen) {
+            Screen.NOTIFY -> 0.75F
+            Screen.MUSIC -> 0.875F // 默认 Dot-Size=4 时直径 7px，对应设计稿
+            else -> 1F
+        }
+        if (screen == Screen.MUSIC) {
+            // 白色小球 + 主题色光晕，播放时缓慢呼吸
+            val breath = if (MusicHub.isCurrentlyPlaying) {
+                (sin((System.nanoTime() / 1e9 * (2.0 * PI / 2.8))).toFloat() * 0.5F + 0.5F)
+            } else 0F
+            drawCircleFilled(arrowX, arrowY, radius * 2.9F, fade(accentColor, 0.14F + 0.10F * breath))
+            drawCircleFilled(arrowX, arrowY, radius * 1.9F, fade(accentColor, 0.36F + 0.18F * breath))
+            drawCircleFilled(arrowX, arrowY, radius + 0.8F, Color(0, 0, 0, 72))
+            drawCircleFilled(arrowX, arrowY, radius, Color.WHITE)
+        } else {
+            drawDot(arrowX, arrowY, radius, color)
+            if (screen == Screen.SCAFFOLD) {
+                // 落点在进度条上时补一个柔光点，强化「插入」感
+                drawCircleFilled(arrowX, arrowY, dotSize * 0.5F, fade(color, 0.65F))
+            }
         }
     }
 
@@ -1289,16 +1520,24 @@ object DynamicIsland : MinecraftInstance {
         return scaffoldModuleRef?.state == true || scaffold2ModuleRef?.state == true
     }
 
-    /** 快捷栏（0..8）可用方块总数，与 Island 的 Scaffold 计数一致 */
+    /** 副手槽位（Via 现代连接）中的方块数量 */
+    private fun offhandBlockCount(): Int {
+        val player = mc.thePlayer ?: return 0
+        if (!ViaOffhandBridge.active()) return 0
+        val stack = ViaOffhandState.get(player) ?: return 0
+        return if (stack.item is ItemBlock && stack.stackSize > 0) stack.stackSize else 0
+    }
+
+    /** 快捷栏（0..8）+ 副手可用方块总数，与 Island 的 Scaffold 计数一致 */
     private fun hotbarBlockCount(): Int = (0..8).sumOf { slot ->
         val stack = mc.thePlayer?.inventory?.getStackInSlot(slot)
         if (stack != null && stack.item is ItemBlock) stack.stackSize else 0
-    }
+    } + offhandBlockCount()
 
     private fun inventoryBlockCount(): Int = (0..35).sumOf { slot ->
         val stack = mc.thePlayer?.inventory?.getStackInSlot(slot)
         if (stack != null && stack.item is ItemBlock) stack.stackSize else 0
-    }
+    } + offhandBlockCount()
 
     private fun pushNotice(module: Module) {
         val existing = notices.find { it.moduleName == module.name }

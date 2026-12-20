@@ -32,6 +32,8 @@ import net.airplus.utils.render.RenderUtils.drawRoundedBorderRect
 import net.airplus.utils.render.RenderUtils.drawRoundedRect
 import net.airplus.utils.render.HudBlur
 import net.airplus.utils.render.InternalBlurShader
+import net.airplus.via.ViaOffhandBridge
+import net.airplus.via.ViaOffhandState
 import net.airplus.utils.render.shader.shaders.GradientFontShader
 import net.minecraft.client.gui.ScaledResolution
 import net.minecraft.client.renderer.GlStateManager
@@ -1825,10 +1827,7 @@ object Island : Module("Island", Category.RENDER) {
     }
 
     private fun renderScaffoldClassic(x: Float, y: Float, w: Float, h: Float) {
-        val hotbarBlockCount = (0..8).sumOf { slotIndex ->
-            val stack = mc.thePlayer.inventory.getStackInSlot(slotIndex)
-            if (stack != null && stack.item is ItemBlock) stack.stackSize else 0
-        }
+        val hotbarBlockCount = countHotbarBlocks()
         val percentage = scaffoldProgress()
         val targetBPS = displayedBPS
         AnimatedBps += (targetBPS - AnimatedBps) * 0.15 * (Minecraft.getDebugFPS() / 20.0).coerceIn(0.1, 2.0)
@@ -1862,10 +1861,7 @@ object Island : Module("Island", Category.RENDER) {
     }
 
     private fun renderScaffoldBar(x: Float, y: Float, w: Float, h: Float) {
-        val hotbarBlockCount = (0..8).sumOf { slotIndex ->
-            val stack = mc.thePlayer.inventory.getStackInSlot(slotIndex)
-            if (stack != null && stack.item is ItemBlock) stack.stackSize else 0
-        }
+        val hotbarBlockCount = countHotbarBlocks()
         val percentage = scaffoldProgress()
         val targetBPS = displayedBPS
         AnimatedBps += (targetBPS - AnimatedBps) * 0.15 * (Minecraft.getDebugFPS() / 20.0).coerceIn(0.1, 2.0)
@@ -1899,10 +1895,7 @@ object Island : Module("Island", Category.RENDER) {
     }
 
     private fun renderScaffoldMinimal(x: Float, y: Float, w: Float, h: Float) {
-        val hotbarBlockCount = (0..8).sumOf { slotIndex ->
-            val stack = mc.thePlayer.inventory.getStackInSlot(slotIndex)
-            if (stack != null && stack.item is ItemBlock) stack.stackSize else 0
-        }
+        val hotbarBlockCount = countHotbarBlocks()
         val percentage = scaffoldProgress()
 
         val padding = 4F
@@ -1925,10 +1918,7 @@ object Island : Module("Island", Category.RENDER) {
     }
 
     private fun renderScaffoldCompact(x: Float, y: Float, w: Float, h: Float) {
-        val hotbarBlockCount = (0..8).sumOf { slotIndex ->
-            val stack = mc.thePlayer.inventory.getStackInSlot(slotIndex)
-            if (stack != null && stack.item is ItemBlock) stack.stackSize else 0
-        }
+        val hotbarBlockCount = countHotbarBlocks()
         val percentage = scaffoldProgress()
         val targetBPS = displayedBPS
         AnimatedBps += (targetBPS - AnimatedBps) * 0.15 * (Minecraft.getDebugFPS() / 20.0).coerceIn(0.1, 2.0)
@@ -1960,10 +1950,7 @@ object Island : Module("Island", Category.RENDER) {
     }
 
     private fun renderScaffoldStandard(x: Float, y: Float, w: Float, h: Float) {
-        val hotbarBlockCount = (0..8).sumOf { slotIndex ->
-            val stack = mc.thePlayer.inventory.getStackInSlot(slotIndex)
-            if (stack != null && stack.item is ItemBlock) stack.stackSize else 0
-        }
+        val hotbarBlockCount = countHotbarBlocks()
         val percentage = scaffoldProgress()
 
         val padding = 6F
@@ -1994,10 +1981,7 @@ object Island : Module("Island", Category.RENDER) {
     }
 
     private fun renderScaffoldCircle(x: Float, y: Float, w: Float, h: Float) {
-        val hotbarBlockCount = (0..8).sumOf { slotIndex ->
-            val stack = mc.thePlayer.inventory.getStackInSlot(slotIndex)
-            if (stack != null && stack.item is ItemBlock) stack.stackSize else 0
-        }
+        val hotbarBlockCount = countHotbarBlocks()
         val percentage = scaffoldProgress()
 
         val centerX = x + w / 2
@@ -2042,10 +2026,7 @@ object Island : Module("Island", Category.RENDER) {
     }
 
     private fun renderScaffoldSplit(x: Float, y: Float, w: Float, h: Float) {
-        val hotbarBlockCount = (0..8).sumOf { slotIndex ->
-            val stack = mc.thePlayer.inventory.getStackInSlot(slotIndex)
-            if (stack != null && stack.item is ItemBlock) stack.stackSize else 0
-        }
+        val hotbarBlockCount = countHotbarBlocks()
         val percentage = scaffoldProgress()
         val targetBPS = displayedBPS
         AnimatedBps += (targetBPS - AnimatedBps) * 0.15 * (Minecraft.getDebugFPS() / 20.0).coerceIn(0.1, 2.0)
@@ -2079,10 +2060,7 @@ object Island : Module("Island", Category.RENDER) {
     }
 
     private fun renderScaffoldModern(x: Float, y: Float, w: Float, h: Float) {
-        val hotbarBlockCount = (0..8).sumOf { slotIndex ->
-            val stack = mc.thePlayer.inventory.getStackInSlot(slotIndex)
-            if (stack != null && stack.item is ItemBlock) stack.stackSize else 0
-        }
+        val hotbarBlockCount = countHotbarBlocks()
         val percentage = scaffoldProgress()
         val targetBPS = displayedBPS
         AnimatedBps += (targetBPS - AnimatedBps) * 0.15 * (Minecraft.getDebugFPS() / 20.0).coerceIn(0.1, 2.0)
@@ -2116,10 +2094,7 @@ object Island : Module("Island", Category.RENDER) {
     }
 
     private fun renderScaffoldOutline(x: Float, y: Float, w: Float, h: Float) {
-        val hotbarBlockCount = (0..8).sumOf { slotIndex ->
-            val stack = mc.thePlayer.inventory.getStackInSlot(slotIndex)
-            if (stack != null && stack.item is ItemBlock) stack.stackSize else 0
-        }
+        val hotbarBlockCount = countHotbarBlocks()
         val percentage = scaffoldProgress()
         val targetBPS = displayedBPS
         AnimatedBps += (targetBPS - AnimatedBps) * 0.15 * (Minecraft.getDebugFPS() / 20.0).coerceIn(0.1, 2.0)
@@ -3483,16 +3458,26 @@ object Island : Module("Island", Category.RENDER) {
 
     private fun newRed(alpha: Int = 255) = Color(235, 95, 95, alpha)
 
-    private fun hotbarBlockCount(): Int = (0..8).sumOf { slotIndex ->
-        val stack = mc.thePlayer?.inventory?.getStackInSlot(slotIndex)
-        if (stack != null && stack.item is ItemBlock) stack.stackSize else 0
+    /** 副手槽位（Via 现代连接）中的方块数量 */
+    private fun offhandBlockCount(): Int {
+        val player = mc.thePlayer ?: return 0
+        if (!ViaOffhandBridge.active()) return 0
+        val stack = ViaOffhandState.get(player) ?: return 0
+        return if (stack.item is ItemBlock && stack.stackSize > 0) stack.stackSize else 0
     }
 
-    /** 物品栏（快捷栏 + 背包）内可用方块总数 */
+    private fun countHotbarBlocks(): Int = (0..8).sumOf { slotIndex ->
+        val stack = mc.thePlayer?.inventory?.getStackInSlot(slotIndex)
+        if (stack != null && stack.item is ItemBlock) stack.stackSize else 0
+    } + offhandBlockCount()
+
+    private fun hotbarBlockCount(): Int = countHotbarBlocks()
+
+    /** 物品栏（快捷栏 + 背包 + 副手）内可用方块总数 */
     private fun inventoryBlockCount(): Int = (0..35).sumOf { slotIndex ->
         val stack = mc.thePlayer?.inventory?.getStackInSlot(slotIndex)
         if (stack != null && stack.item is ItemBlock) stack.stackSize else 0
-    }
+    } + offhandBlockCount()
 
     /** Scaffold 进度：当前物品栏可用方块数 / 启用 Scaffold 时的快照最大值 */
     private fun scaffoldProgress(): Float {
@@ -4399,7 +4384,7 @@ object Island : Module("Island", Category.RENDER) {
      * 网易云封面异步下载缓存：url -> ResourceLocation（LRU 上限 32）。
      * 下载失败 60 秒内不重试；超出容量时释放最旧纹理。
      */
-    private object MusicCoverCache {
+    internal object MusicCoverCache {
         private const val MAX_CACHE = 32
         private val cache = LinkedHashMap<String, ResourceLocation>(16, 0.75f, true)
         private val loading = HashSet<String>()

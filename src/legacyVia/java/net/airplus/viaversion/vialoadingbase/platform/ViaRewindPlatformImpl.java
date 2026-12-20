@@ -19,25 +19,39 @@ package net.airplus.viaversion.vialoadingbase.platform;
 
 import com.viaversion.viarewind.api.ViaRewindPlatform;
 import net.airplus.viaversion.vialoadingbase.ViaLoadingBase;
-import net.minecraft.client.Minecraft;
-import net.minecraft.item.ItemSword;
 
 import java.io.File;
+import java.lang.reflect.Method;
 import java.util.logging.Logger;
 
 public class ViaRewindPlatformImpl implements ViaRewindPlatform {
-    private final Minecraft mc = Minecraft.getMinecraft();
+    private final Method isSwordMethod;
 
     public ViaRewindPlatformImpl(final File directory) {
+        // This jar is loaded in isolation and is not remapped, so Minecraft references must go
+        // through the remapped main jar instead of being linked here (MCP names fail at runtime).
+        this.isSwordMethod = resolveIsSword();
         this.init(new File(directory, "viarewind.yml"));
+    }
+
+    private static Method resolveIsSword() {
+        try {
+            return Class.forName("net.airplus.via.LegacyViaSupport").getMethod("isSword");
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     @Override
     public boolean isSword() {
-        if (mc.thePlayer == null || mc.theWorld == null) {
+        Method method = this.isSwordMethod;
+        if (method == null) {
             return false;
-        } else {
-            return mc.thePlayer.getCurrentEquippedItem() != null && mc.thePlayer.getCurrentEquippedItem().getItem() instanceof ItemSword;
+        }
+        try {
+            return Boolean.TRUE.equals(method.invoke(null));
+        } catch (Throwable ignored) {
+            return false;
         }
     }
 
