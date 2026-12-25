@@ -5,8 +5,15 @@ import net.minecraft.client.resources.model.ModelBakery;
 import net.minecraft.client.resources.model.ModelManager;
 import net.minecraft.client.resources.model.ModelResourceLocation;
 import net.minecraft.init.Items;
+import net.minecraft.enchantment.Enchantment;
+import net.minecraft.enchantment.EnchantmentHelper;
 import net.minecraft.item.Item;
+import net.minecraft.item.ItemAxe;
+import net.minecraft.item.ItemHoe;
+import net.minecraft.item.ItemPickaxe;
+import net.minecraft.item.ItemSpade;
 import net.minecraft.item.ItemStack;
+import net.minecraft.item.ItemSword;
 import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.nbt.NBTTagList;
@@ -54,6 +61,103 @@ public final class ViaModernItemModels {
         return proxyItemId == Item.getIdFromItem(Items.diamond_sword)
                 && NETHERITE_SWORD_SOURCE_ID.equals(sourceIdKey)
                 && sourceItemId == NETHERITE_SWORD_1_16_ID;
+    }
+
+    /** Modern item name (e.g. "netherite_axe", "totem_of_undying") for Via proxy stacks, else null. */
+    public static String modernItemName(ItemStack stack) {
+        if (isNetheriteSword(stack)) return "netherite_sword";
+        Entry entry = entry(stack);
+        if (entry == null) return null;
+        String path = entry.model.getResourcePath();
+        int slash = path.lastIndexOf('/');
+        return slash >= 0 ? path.substring(slash + 1) : path;
+    }
+
+    /**
+     * 1.9+ base attack damage of a weapon/tool; -1 when the item is not a weapon/tool.
+     * Handles Via proxy items (netherite) as well as native legacy items whose 1.8 stats differ.
+     */
+    public static float modernBaseAttackDamage(ItemStack stack) {
+        if (stack == null || stack.getItem() == null) return -1F;
+
+        String type = null;
+        String material = null;
+        String modernName = modernItemName(stack);
+        if (modernName != null) {
+            if ("trident".equals(modernName)) return 9F;
+            int separator = modernName.lastIndexOf('_');
+            if (separator > 0) {
+                material = modernName.substring(0, separator);
+                type = modernName.substring(separator + 1);
+            }
+        } else {
+            Item item = stack.getItem();
+            if (item instanceof ItemSword) type = "sword";
+            else if (item instanceof ItemAxe) type = "axe";
+            else if (item instanceof ItemPickaxe) type = "pickaxe";
+            else if (item instanceof ItemSpade) type = "shovel";
+            else if (item instanceof ItemHoe) type = "hoe";
+            if (type == null) return -1F;
+
+            switch (item.getMaxDamage()) {
+                case 32: material = "golden"; break;
+                case 59: material = "wooden"; break;
+                case 131: material = "stone"; break;
+                case 250: material = "iron"; break;
+                case 1561: material = "diamond"; break;
+                default: return -1F;
+            }
+        }
+        if (type == null || material == null) return -1F;
+        if ("wood".equals(material)) material = "wooden";
+        if ("gold".equals(material)) material = "golden";
+
+        if ("sword".equals(type)) {
+            switch (material) {
+                case "wooden": case "golden": return 4F;
+                case "stone": return 5F;
+                case "iron": return 6F;
+                case "diamond": return 7F;
+                case "netherite": return 8F;
+            }
+        } else if ("axe".equals(type)) {
+            switch (material) {
+                case "wooden": case "golden": return 7F;
+                case "stone": case "iron": case "diamond": return 9F;
+                case "netherite": return 10F;
+            }
+        } else if ("pickaxe".equals(type)) {
+            switch (material) {
+                case "wooden": case "golden": return 2F;
+                case "stone": return 3F;
+                case "iron": return 4F;
+                case "diamond": return 5F;
+                case "netherite": return 6F;
+            }
+        } else if ("shovel".equals(type)) {
+            switch (material) {
+                case "wooden": case "golden": return 2.5F;
+                case "stone": return 3.5F;
+                case "iron": return 4.5F;
+                case "diamond": return 5.5F;
+                case "netherite": return 6.5F;
+            }
+        } else if ("hoe".equals(type)) {
+            switch (material) {
+                case "wooden": case "golden": case "stone": case "iron": case "diamond": case "netherite":
+                    return 1F;
+            }
+        }
+        return -1F;
+    }
+
+    /** 1.9+ attack damage including modern Sharpness bonus, or -1 if not a weapon. */
+    public static float modernAttackDamage(ItemStack stack) {
+        float damage = modernBaseAttackDamage(stack);
+        if (damage < 0F) return -1F;
+        int sharpness = EnchantmentHelper.getEnchantmentLevel(Enchantment.sharpness.effectId, stack);
+        if (sharpness > 0) damage += 0.5F * sharpness + 0.5F;
+        return damage;
     }
 
     /** Returns null for native mesher registrations, except the unregistered farmland item. */

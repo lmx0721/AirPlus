@@ -13,6 +13,7 @@ import net.airplus.event.WorldEvent
 import net.airplus.event.handler
 import net.airplus.features.module.Category
 import net.airplus.features.module.Module
+import net.airplus.utils.inventory.SilentHotbar
 import net.airplus.utils.render.weaponmodel.BlockDeltaAssetManager
 import net.airplus.utils.render.weaponmodel.BlockDeltaPaths
 import net.airplus.utils.render.weaponmodel.FirstPersonWeaponRenderer
@@ -98,15 +99,31 @@ object WeaponModel : Module("WeaponModel", Category.RENDER, gameDetecting = fals
 
     private fun speed(): Float = animationSpeed
 
-    private fun replaces(player: AbstractClientPlayer?): Boolean =
-        state && player != null && player === mc.thePlayer && !player.isSpectator && isMeleeWeapon(player.heldItem)
+    /**
+     * 当前视角实际渲染的手持物品。
+     * 静默切换时 [EntityPlayerSP.heldItem] 会被重定向到服务端槽位，
+     * 而客户端第一/第三人称仍按 [SilentHotbar.renderSlot] 的槽位渲染，
+     * 因此需要取与对应视角渲染一致的槽位，避免武器模型消失。
+     */
+    private fun renderedHeldStack(player: AbstractClientPlayer?, thirdPerson: Boolean): ItemStack? {
+        if (player == null) return null
+        if (player !== mc.thePlayer) return player.heldItem
+        val module = SilentHotbarModule
+        val keep = module.handleEvents() &&
+            if (thirdPerson) module.keepItemInHandInThirdPerson else module.keepItemInHandInFirstPerson
+        return player.inventory.getStackInSlot(SilentHotbar.renderSlot(keep))
+    }
+
+    private fun replaces(player: AbstractClientPlayer?, thirdPerson: Boolean = false): Boolean =
+        state && player != null && player === mc.thePlayer && !player.isSpectator &&
+            isMeleeWeapon(renderedHeldStack(player, thirdPerson))
 
     private fun isMeleeWeapon(stack: ItemStack?): Boolean =
         stack != null && stack.stackSize > 0 && (stack.item is ItemSword || stack.item is ItemAxe)
 
     private fun updateWeapon(player: EntityPlayerSP): BlockDeltaAssetManager.LoadedWeapon? {
         val id = weaponId
-        val holding = replaces(player) && (firstPerson || thirdPersonWeapon)
+        val holding = (firstPerson && replaces(player, false)) || (thirdPersonWeapon && replaces(player, true))
         val loaded = if (holding) assets.getWeapon(id) else null
         animation.setPreferSheathedForm(sheathed)
         animation.updateHeldWeapon(id, loaded)
@@ -148,7 +165,7 @@ object WeaponModel : Module("WeaponModel", Category.RENDER, gameDetecting = fals
 
     private val onAttack = handler<AttackEvent> {
         val player = mc.thePlayer ?: return@handler
-        if (!replaces(player)) return@handler
+        if (!(firstPerson && replaces(player, false)) && !(thirdPersonWeapon && replaces(player, true))) return@handler
         lastDirectAttackTick = player.ticksExisted
         animation.triggerAttack(updateWeapon(player), attackAnimationLimit, waitAttackFinish, speed())
     }
@@ -158,7 +175,7 @@ object WeaponModel : Module("WeaponModel", Category.RENDER, gameDetecting = fals
     }
 
     fun canRenderFirstPerson(player: EntityPlayerSP?): Boolean {
-        if (!firstPerson || !replaces(player)) return false
+        if (!firstPerson || !replaces(player, false)) return false
         val loaded = assets.getWeapon(weaponId) ?: return false
         return loaded.firstPersonModel != null && loaded.handTracks != null
     }
@@ -170,7 +187,8 @@ object WeaponModel : Module("WeaponModel", Category.RENDER, gameDetecting = fals
         val pose = animation.evaluateFirstPerson(loaded, speed()) ?: return false
         FirstPersonWeaponRenderer.render(
             player, loaded, pose, animation.getCurrentClip(),
-            animation.getCurrentElapsedSeconds() * speed(), metallic, glint(player.heldItem),
+            animation.getCurrentElapsedSeconds() * speed(), metallic,
+            glint(renderedHeldStack(player, false)),
             weaponScale, handScale, true, player.getBrightness(partialTicks), partialTicks
         )
         return true
@@ -183,7 +201,7 @@ object WeaponModel : Module("WeaponModel", Category.RENDER, gameDetecting = fals
         if (!state) return false
         val isSelf = player === mc.thePlayer
         val movement = thirdPersonRun && (!selfOnlyRun || isSelf)
-        val weaponPose = thirdPersonWeapon && replaces(player) && assets.getWeapon(weaponId) != null
+        val weaponPose = thirdPersonWeapon && replaces(player, true) && assets.getWeapon(weaponId) != null
         posedPlayer = player
         displayedPose = PlayerMotionController.evaluate(
             player, age - player.ticksExisted, movement, weaponPose,
@@ -197,7 +215,7 @@ object WeaponModel : Module("WeaponModel", Category.RENDER, gameDetecting = fals
     }
 
     fun renderThirdPerson(model: ModelBiped, player: AbstractClientPlayer?, partialTicks: Float): Boolean {
-        if (player == null || !thirdPersonWeapon || !replaces(player) || player.isInvisible) return false
+        if (player == null || !thirdPersonWeapon || !replaces(player, true) || player.isInvisible) return false
         val loaded = assets.getWeapon(weaponId) ?: return false
         if (loaded.worldModel == null) return false
         val pose = if (posedPlayer === player) displayedPose else null
@@ -206,7 +224,7 @@ object WeaponModel : Module("WeaponModel", Category.RENDER, gameDetecting = fals
             ThirdPersonWeaponRenderer.drawWeapon(
                 model, pose, loaded, animation.getCurrentClip(),
                 animation.getCurrentElapsedSeconds() * speed(), weaponScale,
-                metallic, glint(player.heldItem), player.getBrightness(partialTicks), player.isSneaking
+                metallic, glint(renderedHeldStack(player, true)), player.getBrightness(partialTicks), player.isSneaking
             )
         } finally {
             GlStateManager.popMatrix()

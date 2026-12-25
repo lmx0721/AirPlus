@@ -54,6 +54,7 @@ import net.airplus.utils.movement.MovementUtils
 import net.airplus.utils.movement.TimerBalanceUtils
 import net.airplus.utils.render.MiniMapRegister
 import net.airplus.utils.render.shader.Background
+import net.airplus.utils.render.wallpaper.WallpaperEngine
 import net.airplus.utils.rotation.RotationUtils
 import net.airplus.utils.timing.TickedActions
 import net.airplus.utils.timing.WaitTickUtils
@@ -307,6 +308,9 @@ object AirPlus {
      * Execute if client will be stopped
      */
     fun stopClient() {
+        // 关闭 Wallpaper Engine 壁纸窗口并停止抓帧线程
+        WallpaperEngine.shutdown()
+
         // 系统通知：正常关闭提示；异常关闭（崩溃）已在 displayCrashReport 中提示，不再重复
         if (!crashed) {
             MiscUtils.showWindowsNotification(CLIENT_NAME, "See you!")

@@ -19,7 +19,7 @@ import java.util.concurrent.ThreadLocalRandom
  */
 object AutoLFix : Module("AutoLFix", Category.COMBAT) {
 
-    private val mode by choices("Mode", arrayOf("Southside", "Xinxin", "Rise", "Custom"), "Xinxin")
+    private val mode by choices("Mode", arrayOf("Southside", "Xinxin", "AirPlus", "Rise", "Custom"), "Xinxin")
     private val fake by boolean("fake", true)
     private val customPrefix by boolean("TargetPrefix", true) { mode == "Custom" }
     private val customMessage by text("CustomMessage", "你已被 AirPlus 客户端击毙") { mode == "Custom" }
@@ -35,6 +35,22 @@ object AutoLFix : Module("AutoLFix", Category.COMBAT) {
         "全网首发空岛破甲 我们也有布吉岛客户端呢 客户端最稳定且最暴力 免费获取点击右边代码",
         "全网首发起床跑吃 我们也有布吉岛客户端呢 客户端最稳定且最暴力 免费获取点击右边代码",
         "全网首发无需盒 我们也有布吉岛客户端呢 免费获取点击右边代码",
+    )
+
+    private val airPlusMessages = arrayOf(
+        "你已被 AirPlus 客户端击毙 开源免费 值得拥有",
+        "别灰心 %s，你只是遇到了……我",
+        "%s 我的记性不太好，所以不会记得你",
+        "我靠技术，%s 你靠运气——可惜运气还用完了",
+        "%s，AirPlus 给你个建议：换个游戏吧",
+        "AirPlus 更新公告：修复了 %s 能赢的漏洞",
+        "[AirPlus] 击杀确认：%s 已清除",
+        "AirPlus 送别 %s：一路走好，别回头",
+        "哇，%s 居然撑了三秒，进步很大哦",
+        "AirPlus 客户端 开源免费 越用越顺手",
+        "败给 AirPlus 不丢人 毕竟它开源还免费",
+        "AirPlus 客户端温馨提示 下一局换个好客户端吧",
+        "%s AirPlus为你带来全新游戏体验",
     )
 
     // Rise 客户端 Insults 嘲讽文本（%s 会被替换为被击杀玩家名）
@@ -96,6 +112,10 @@ object AutoLFix : Module("AutoLFix", Category.COMBAT) {
             "${prefix}${victimName}你已被 southside 客户端击毙"
         }
         "Xinxin" -> victimName + xinxinMessages[ThreadLocalRandom.current().nextInt(xinxinMessages.size)]
+        "AirPlus" -> {
+            val msg = airPlusMessages[ThreadLocalRandom.current().nextInt(airPlusMessages.size)]
+            if (msg.contains("%s")) String.format(msg, victimName) else victimName + msg
+        }
         "Rise" -> String.format(riseInsults[ThreadLocalRandom.current().nextInt(riseInsults.size)], victimName)
         else -> (if (customPrefix) victimName else "") + customMessage
     }

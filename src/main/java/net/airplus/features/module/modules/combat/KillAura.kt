@@ -1296,7 +1296,9 @@ object KillAura : Module("KillAura", Category.COMBAT, Keyboard.KEY_R) {
         }
 
         if (!blinkAutoBlock || !BlinkUtils.isBlinking) {
-            val affectSprint = false.takeIf { KeepSprint.handleEvents() || keepSprint }
+            val keepSprintModule = KeepSprint.handleEvents() &&
+                (!KeepSprint.isSSNG || KeepSprint.canKeepSprint())
+            val affectSprint = false.takeIf { keepSprintModule || keepSprint }
 
             thePlayer.attackEntityWithModifiedSprint(entity, affectSprint) { if (swing) thePlayer.swingItem() }
 

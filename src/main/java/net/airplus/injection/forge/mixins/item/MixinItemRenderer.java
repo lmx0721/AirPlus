@@ -5,6 +5,8 @@
  */
 package net.airplus.injection.forge.mixins.item;
 
+import net.airplus.event.EventManager;
+import net.airplus.event.UpdateHeldItemEvent;
 import net.airplus.features.module.modules.combat.KillAura;
 import net.airplus.features.module.modules.movement.NoSlow;
 import net.airplus.features.module.modules.render.Animation;
@@ -275,7 +277,10 @@ public abstract class MixinItemRenderer {
 
         int slot = SilentHotbar.INSTANCE.renderSlot(module.handleEvents() && module.getKeepItemInHandInFirstPerson());
 
-        return instance.getStackInSlot(slot);
+        ItemStack stack = instance.getStackInSlot(slot);
+        UpdateHeldItemEvent event = new UpdateHeldItemEvent(stack);
+        EventManager.INSTANCE.call(event);
+        return event.getItem();
     }
 
 

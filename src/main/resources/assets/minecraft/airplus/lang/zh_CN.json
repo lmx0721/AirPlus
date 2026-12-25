@@ -1,4 +1,4 @@
-{
+﻿{
     "locale": "zh_CN",
     "contributors": [
         "guosic",
@@ -371,6 +371,8 @@
         "module.safeWalk.description": "防止你在方块边缘掉落。",
 
         "module.scaffold.description": "自动在你的脚下放方块。",
+
+
 
         "module.legitScaffold.description": "更合法的自动搭路。",
 

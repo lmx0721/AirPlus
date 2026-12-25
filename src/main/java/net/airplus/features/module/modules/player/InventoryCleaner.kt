@@ -27,6 +27,12 @@ import net.airplus.utils.inventory.InventoryUtils.toHotbarIndex
 import net.airplus.utils.timing.TickedActions.awaitTicked
 import net.airplus.utils.timing.TickedActions.clickNextTick
 import net.airplus.utils.timing.TickedActions.isTicked
+import net.airplus.via.ViaModernItemModels
+import net.airplus.via.ViaOffhandBridge
+import net.airplus.via.ViaOffhandInventory
+import net.airplus.viaversion.vialoadingbase.ViaLoadingBase
+import net.airplus.viaversion.viamcp.ViaMCP
+import com.viaversion.viaversion.api.protocol.version.ProtocolVersion
 import net.minecraft.block.BlockContainer
 import net.minecraft.block.BlockFalling
 import net.minecraft.block.BlockWorkbench
@@ -105,9 +111,33 @@ object InventoryCleaner : Module("InventoryCleaner", Category.PLAYER) {
     private val slot8Value = sortChoice("Slot8", "FishingRod")
     private val slot9Value = sortChoice("Slot9", "Block")
 
+    // 1.9+ 副手自定义槽位：仅在 Via 目标版本 >= 1.9 时生效
+    private val offhandValue = choices("Offhand", SORTING_KEYS, "Ignore") {
+        sort
+    }.subjective() as ListValue
+
     private val SORTING_VALUES: Array<ListValue> = arrayOf(
         slot1Value, slot2Value, slot3Value, slot4Value, slot5Value, slot6Value, slot7Value, slot8Value, slot9Value
     )
+
+    // 玩家背包容器是否已挂载 Via 副手槽（slot 45）
+    private fun offhandSlotAttached(): Boolean {
+        val player = mc.thePlayer ?: return false
+        return player.openContainer?.windowId == 0 && ViaOffhandInventory.attached(player)
+    }
+
+    private fun viaOffhandSortAvailable(): Boolean =
+        ViaMCP.isReady() && ViaOffhandBridge.active() &&
+            ViaLoadingBase.getInstance().targetVersion.isNewerThanOrEqualTo(ProtocolVersion.v1_9) &&
+            offhandSlotAttached()
+
+    // 副手槽只要已挂载就不参与合并/修复/丢弃/快捷栏排序（与排序开关无关）
+    private fun isOffhandSlotIndex(index: Int): Boolean =
+        index == ViaOffhandInventory.SLOT && offhandSlotAttached()
+
+    // 用引用匹配真实槽位，避免内容完全相同的堆被 equals 归到错误下标（例如副手与背包的同款物品）
+    private fun indexOfStack(stacks: List<ItemStack?>, stack: ItemStack?): Int =
+        stacks.indexOfFirst { it === stack }
 
     private suspend fun shouldOperate(): Boolean {
         while (true) {
@@ -155,6 +185,7 @@ object InventoryCleaner : Module("InventoryCleaner", Category.PLAYER) {
 
             // List of stack indices with different types to be compacted by double-clicking
             val indicesToDoubleClick = stacks.withIndex()
+                .filter { (index, _) -> !isOffhandSlotIndex(index) }
                 .groupBy { it.value?.item }
                 .mapNotNull { (item, groupedStacks) ->
                     item ?: return@mapNotNull null
@@ -225,9 +256,9 @@ object InventoryCleaner : Module("InventoryCleaner", Category.PLAYER) {
             val stacks = thePlayer.openContainer.inventory
 
             val pairsToRepair = stacks.withIndex()
-                .filter { (_, stack) ->
+                .filter { (index, stack) ->
                     // Check if stack is damageable and either has no enchantments or just unbreaking.
-                    stack.hasItemAgePassed(minItemAge) && shouldBeRepaired(stack)
+                    !isOffhandSlotIndex(index) && stack.hasItemAgePassed(minItemAge) && shouldBeRepaired(stack)
                 }
                 .groupBy { it.value.item }.values
                 .filter { stackGroup ->
@@ -316,7 +347,7 @@ object InventoryCleaner : Module("InventoryCleaner", Category.PLAYER) {
                         if (!canBeSortedTo(hotbarIndex, repairedItem))
                             continue
 
-                        val hotbarStack = stacks.getOrNull(stacks.size - 9 + hotbarIndex)
+                        val hotbarStack = stacks.getOrNull(36 + hotbarIndex)
 
                         // If occupied hotbar slot isn't already sorted or isn't strictly best, sort to it
                         if (!canBeSortedTo(hotbarIndex, hotbarStack?.item)
@@ -368,7 +399,7 @@ object InventoryCleaner : Module("InventoryCleaner", Category.PLAYER) {
                     return true
 
                 for ((otherIndex, otherStack) in stacks.withIndex()) {
-                    if (isTicked(otherIndex))
+                    if (isOffhandSlotIndex(otherIndex) || isTicked(otherIndex))
                         continue
 
                     val otherItem = otherStack?.item
@@ -396,7 +427,51 @@ object InventoryCleaner : Module("InventoryCleaner", Category.PLAYER) {
                 searchAndSort()
         }
 
+        sortOffhand(thePlayer)
+
         awaitTicked()
+    }
+
+    private suspend fun sortOffhand(thePlayer: net.minecraft.client.entity.EntityPlayerSP) {
+        if (!viaOffhandSortAvailable()) return
+        val isRightType = SORTING_TARGETS[offhandValue.get()] ?: return
+        if (!shouldOperate()) return
+
+        val stacks = thePlayer.openContainer.inventory
+        val offhandIndex = ViaOffhandInventory.SLOT
+        if (stacks.size <= offhandIndex) return
+        if (isTicked(offhandIndex)) return
+
+        val offhandStack = stacks[offhandIndex]
+        if (isRightType(offhandStack?.item) && isStackUseful(offhandStack, stacks, strictlyBest = true))
+            return
+
+        var candidateIndex = -1
+        var candidateStack: ItemStack? = null
+        for (otherIndex in 9 until offhandIndex) {
+            if (isTicked(otherIndex)) continue
+            val otherStack = stacks.getOrNull(otherIndex) ?: continue
+            val otherItem = otherStack.item ?: continue
+            if (!isRightType(otherItem)) continue
+            if (!isStackUseful(otherStack, stacks, strictlyBest = true)) continue
+            candidateIndex = otherIndex
+            candidateStack = otherStack
+            break
+        }
+
+        if (candidateIndex < 0 || candidateStack == null) return
+        if (!candidateStack.hasItemAgePassed(minItemAge)) return
+        if (!shouldOperate()) return
+
+        val currentStacks = thePlayer.openContainer.inventory
+        if (currentStacks.getOrNull(candidateIndex)?.item != candidateStack.item) return
+
+        // 拿起候选物品 → 放入/交换副手；若副手原本有物品，再把它放回候选槽空出的格子
+        click(candidateIndex, 0, 0)
+        click(offhandIndex, 0, 0)
+        if (offhandStack?.item != null) {
+            click(candidateIndex, 0, 0)
+        }
     }
 
     // Drop bad items to free up inventory space
@@ -409,7 +484,7 @@ object InventoryCleaner : Module("InventoryCleaner", Category.PLAYER) {
             // Stop if player violates invopen or nomove checks
             if (!shouldOperate()) return
 
-            if (isTicked(index))
+            if (isOffhandSlotIndex(index) || isTicked(index))
                 continue
 
             val stacks = thePlayer.openContainer.inventory
@@ -460,6 +535,14 @@ object InventoryCleaner : Module("InventoryCleaner", Category.PLAYER) {
     fun canBeSortedTo(index: Int, item: Item?, stacksSize: Int? = null): Boolean {
         if (!sort) return false
 
+        // 副手槽（slot 45）是独立的排序目标：Offhand 设置匹配时视为已归位
+        if (index == ViaOffhandInventory.SLOT &&
+            (stacksSize == null || stacksSize > ViaOffhandInventory.SLOT) &&
+            offhandSlotAttached()
+        ) {
+            return SORTING_TARGETS[offhandValue.get()]?.invoke(item) == true
+        }
+
         // If stacksSize argument is passed, check if index is a hotbar slot
         val index =
             if (stacksSize != null) index.toHotbarIndex(stacksSize) ?: return false
@@ -477,6 +560,11 @@ object InventoryCleaner : Module("InventoryCleaner", Category.PLAYER) {
 
         // TNT 是独立类别：不算方块（不占 MaxBlockStacks / 不匹配 Block 排序），始终保留
         if (isTNTStack(stack))
+            return true
+
+        // Via 现代物品（下界合金装备、不死图腾）始终保留
+        val modernName = ViaModernItemModels.modernItemName(stack)
+        if (modernName == "totem_of_undying" || modernName in MODERN_KEEP_NAMES)
             return true
 
         return when (item) {
@@ -705,7 +793,7 @@ object InventoryCleaner : Module("InventoryCleaner", Category.PLAYER) {
 
         if (item !is ItemFlintAndSteel) return false
 
-        val index = stacks.indexOf(stack)
+        val index = indexOfStack(stacks, stack)
 
         val isSorted = canBeSortedTo(index, item, stacks.size)
 
@@ -765,7 +853,7 @@ object InventoryCleaner : Module("InventoryCleaner", Category.PLAYER) {
         val stackSaturation = item.getSaturationModifier(stack) * stack.stackSize +
             if (stack.isEnchantedGapple) 1000f else 0f
 
-        val index = stacks.indexOf(stack)
+        val index = indexOfStack(stacks, stack)
 
         val isSorted = canBeSortedTo(index, item, stacks.size)
 
@@ -833,7 +921,7 @@ object InventoryCleaner : Module("InventoryCleaner", Category.PLAYER) {
         } else if (maxBlockStacks == 0)
             return false
 
-        val index = stacks.indexOf(stack)
+        val index = indexOfStack(stacks, stack)
 
         val isSorted = canBeSortedTo(index, stack!!.item, stacks.size)
 
@@ -896,7 +984,7 @@ object InventoryCleaner : Module("InventoryCleaner", Category.PLAYER) {
         } else if (maxBlockStacks == 0)
             return false
 
-        val index = stacks.indexOf(stack)
+        val index = indexOfStack(stacks, stack)
 
         val isSorted = canBeSortedTo(index, item, stacks.size)
 
@@ -956,7 +1044,7 @@ object InventoryCleaner : Module("InventoryCleaner", Category.PLAYER) {
 
         if (item !is ItemBucket) return false
 
-        val index = stacks.indexOf(stack)
+        val index = indexOfStack(stacks, stack)
 
         val isSorted = canBeSortedTo(index, item, stacks.size)
 
@@ -1000,7 +1088,7 @@ object InventoryCleaner : Module("InventoryCleaner", Category.PLAYER) {
     ): Boolean {
         val item = stack?.item ?: return false
 
-        val index = stacks.indexOf(stack)
+        val index = indexOfStack(stacks, stack)
 
         val currentStats = parameters(stack)
 
@@ -1141,6 +1229,11 @@ object InventoryCleaner : Module("InventoryCleaner", Category.PLAYER) {
     fun gappleHotbarSlot(): Int =
         SORTING_VALUES.indexOfFirst { it.get() == "Gapple" }.takeIf { it >= 0 } ?: -1
 }
+
+private val MODERN_KEEP_NAMES = setOf(
+    "netherite_helmet", "netherite_chestplate", "netherite_leggings", "netherite_boots",
+    "netherite_sword", "netherite_axe", "netherite_pickaxe", "netherite_shovel", "netherite_hoe",
+)
 
 private val ITEMS_WHITELIST = arrayOf(
     Items.arrow, Items.diamond, Items.iron_ingot, Items.gold_ingot, Items.stick

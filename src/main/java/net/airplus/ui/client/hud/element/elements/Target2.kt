@@ -290,6 +290,7 @@ class Target2 : Element("Target2"), Listenable {
             RiseModern(this),
             Slowly(this),
             Southside(this),
+            SSNG(this),
             Styles(this),
             Tifality(this)
         )

@@ -40,7 +40,8 @@ object FileManager : MinecraftInstance, Iterable<FileConfig> by FILE_CONFIGS {
     val shortcutsConfig = +ShortcutsConfig(File(dir, "shortcuts.json"))
 
     // User-selected background file (copied from local pick; extension is preserved to detect png/frag)
-    private val backgroundFileExtensions = arrayOf("png", "frag", "glsl", "shader")
+    // we = Wallpaper Engine 背景，内容为 "desktop"（跟随桌面）或壁纸路径
+    private val backgroundFileExtensions = arrayOf("png", "frag", "glsl", "shader", "we")
 
     fun backgroundFileFor(extension: String) = File(dir, "userbackground.${extension.lowercase()}")
 

@@ -30,13 +30,17 @@ import net.airplus.utils.render.RenderUtils.drawRoundedGradientRectCorner
 import net.airplus.utils.render.RenderUtils.drawRoundedRect
 import net.airplus.utils.rotation.RotationUtils
 import net.airplus.utils.timing.MSTimer
+import net.airplus.via.ViaOffhandBridge
+import net.airplus.via.ViaOffhandState
 import net.airplus.viaversion.vialoadingbase.ViaLoadingBase
+import net.airplus.viaversion.viamcp.ViaMCP
 import com.viaversion.viaversion.api.protocol.version.ProtocolVersion
 import net.minecraft.client.gui.ScaledResolution
 import net.minecraft.client.gui.inventory.GuiInventory
 import net.minecraft.entity.Entity
 import net.minecraft.entity.EntityLivingBase
 import net.minecraft.item.ItemAppleGold
+import net.minecraft.item.ItemEnderPearl
 import net.minecraft.item.ItemStack
 import net.minecraft.item.ItemSword
 import net.minecraft.network.Packet
@@ -68,7 +72,7 @@ import java.util.concurrent.LinkedBlockingQueue
 object Gapple : Module("Gapple", Category.PLAYER) {
     // Legacy = 原 Stuck 模式（定身 + 拦截 C03 计数 + 结束后补发）原样保留；
     // EdMoonlight = moonlight AutoGapple 完整移植（C03+全部出站包队列缓存、32 包吃苹果等）
-    private val mode by choices("Mode", arrayOf("Legacy", "EdMoonlight"), "Legacy")
+    private val mode by choices("Mode", arrayOf("Legacy", "EdMoonlight", "1.9+"), "Legacy")
 
     // ==================== Legacy（原 Stuck）设置与状态 ====================
     private val c by int("C03PacketPlayer", 32, 32..40)
@@ -111,6 +115,11 @@ object Gapple : Module("Gapple", Category.PLAYER) {
     private val pauseOnScaffold by boolean("Pause While Bridging", true) { mode == "EdMoonlight" }
     private val debug by boolean("Debug", true) { mode == "EdMoonlight" }
 
+    // ==================== 1.9+（Via 副手自动金苹果）设置 ====================
+    private val offhandHealth by int("1.9+ Health", 15, 1..40) { mode == "1.9+" }
+    private val offhandAnimation by boolean("1.9+ Client Animation", true) { mode == "1.9+" }
+    private val offhandUseMode by choices("1.9+ UseMode", arrayOf("RightClick", "Packet"), "Packet") { mode == "1.9+" }
+
     // ==================== EdMoonlight 状态 ====================
     private val timer = MSTimer()
     private var movingPackets = 0
@@ -146,6 +155,10 @@ object Gapple : Module("Gapple", Category.PLAYER) {
 
     var isEating = false
         private set
+    private var offhandCooldown = 0
+    private var simulatedUseKey = false
+    private var packetUseActive = false
+    private var packetReleaseSent = false
 
     /** 单次放行：放行一条 C0E 后立即复位标记。 */
     private fun consumeNextClick(): Boolean {
@@ -162,7 +175,14 @@ object Gapple : Module("Gapple", Category.PLAYER) {
         if (lastMode == mode) return
         lastMode = mode
 
+        // 1.9+
+        releaseSimulatedUseKey()
+        packetUseActive = false
+        packetReleaseSent = false
+
         // Legacy（stopStuck 会恢复定身前的动量，不能只清标志位）
+        isEating = false
+        offhandCooldown = 0
         ticks = 0
         pauseTicks = 0
         restockWaitTicks = 0
@@ -190,6 +210,10 @@ object Gapple : Module("Gapple", Category.PLAYER) {
 
     fun getEatingProgress(): Float = when (mode) {
         "EdMoonlight" -> if (isEating) (movingPackets / 32f).coerceIn(0f, 1f) else 0f
+        "1.9+" -> if (isEating) {
+            val player = mc.thePlayer
+            if (player != null) (1f - ViaOffhandState.useTicks(player) / 32f).coerceIn(0f, 1f) else 0f
+        } else 0f
         else -> if (isEating && c > 0) (ticks.toFloat() / c.toFloat()).coerceIn(0f, 1f) else 0f
     }
 
@@ -268,6 +292,11 @@ object Gapple : Module("Gapple", Category.PLAYER) {
     override fun onEnable() {
         ensureModeFresh()
 
+        if (mode == "1.9+") {
+            isEating = false
+            return
+        }
+
         if (edMoonlight) {
             // 对齐 moonlight AutoGapple.onEnable
             packets.clear()
@@ -312,6 +341,19 @@ object Gapple : Module("Gapple", Category.PLAYER) {
     }
 
     override fun onDisable() {
+        if (mode == "1.9+") {
+            isEating = false
+            offhandCooldown = 0
+            releaseSimulatedUseKey()
+            val player = mc.thePlayer
+            if (packetUseActive && player != null && ViaOffhandState.using(player)) {
+                ViaOffhandBridge.stopUse(player)
+            }
+            packetUseActive = false
+            packetReleaseSent = false
+            return
+        }
+
         if (edMoonlight) {
             // 对齐 moonlight AutoGapple.onDisable
             isEating = false
@@ -1191,10 +1233,9 @@ object Gapple : Module("Gapple", Category.PLAYER) {
 
     val onPacket = handler<PacketEvent> { event ->
         ensureModeFresh()
-        if (edMoonlight) {
-            onEdMoonlightPacket(event)
-        } else {
-            onLegacyPacket(event)
+        when (mode) {
+            "EdMoonlight" -> onEdMoonlightPacket(event)
+            "Legacy" -> onLegacyPacket(event)
         }
     }
 
@@ -1207,8 +1248,116 @@ object Gapple : Module("Gapple", Category.PLAYER) {
 
     val onTick = handler<GameTickEvent> {
         ensureModeFresh()
-        if (mode == "Legacy") {
-            onLegacyTick()
+        when (mode) {
+            "Legacy" -> onLegacyTick()
+            "1.9+" -> onNineteenTick()
+        }
+    }
+
+    private fun releaseSimulatedUseKey() {
+        if (simulatedUseKey) {
+            simulatedUseKey = false
+            val settings = mc.gameSettings
+            if (settings != null) settings.keyBindUseItem.pressed = false
+        }
+    }
+
+    private fun onNineteenTick() {
+        val player = mc.thePlayer ?: return
+        if (mc.playerController == null || player.isDead || player.isSpectator
+            || !ViaMCP.isReady() || !ViaOffhandBridge.active()
+            || !ViaLoadingBase.getInstance().targetVersion.isNewerThanOrEqualTo(ProtocolVersion.v1_9)
+        ) {
+            isEating = false
+            releaseSimulatedUseKey()
+            packetUseActive = false
+            packetReleaseSent = false
+            return
+        }
+
+        // 主手为末影珍珠时禁用 1.9+ 自动吃金苹果，避免干扰扔珍珠
+        if (player.heldItem?.item is ItemEnderPearl) {
+            isEating = false
+            releaseSimulatedUseKey()
+            if (packetUseActive && ViaOffhandState.using(player)) {
+                ViaOffhandBridge.stopUse(player)
+            }
+            packetUseActive = false
+            packetReleaseSent = false
+            offhandCooldown = 0
+            return
+        }
+
+        val stack = ViaOffhandState.get(player)
+        if (stack == null || stack.item !is ItemAppleGold) {
+            isEating = false
+            releaseSimulatedUseKey()
+            packetUseActive = false
+            packetReleaseSent = false
+            return
+        }
+
+        if (offhandUseMode == "RightClick") {
+            onNineteenRightClick(player)
+        } else {
+            onNineteenPacket(player, stack)
+        }
+    }
+
+    /** 模拟按住右键：交给客户端原生右键路径触发 Via 副手使用。 */
+    private fun onNineteenRightClick(player: net.minecraft.client.entity.EntityPlayerSP) {
+        val using = ViaOffhandState.using(player)
+        val shouldHold = using || (player.health < offhandHealth && offhandCooldown <= 0)
+        if (shouldHold) {
+            if (!mc.gameSettings.keyBindUseItem.pressed) {
+                mc.gameSettings.keyBindUseItem.pressed = true
+                simulatedUseKey = true
+            }
+            isEating = true
+            offhandCooldown = 5
+        } else {
+            releaseSimulatedUseKey()
+            if (offhandCooldown > 0) offhandCooldown--
+            isEating = false
+        }
+    }
+
+    /** 手动发送使用包：开始时发一个 USE_ITEM，客户端使用完成后补发释放包。 */
+    private fun onNineteenPacket(player: net.minecraft.client.entity.EntityPlayerSP, stack: ItemStack) {
+        if (ViaOffhandState.using(player)) {
+            isEating = true
+            offhandCooldown = 5
+            packetUseActive = true
+            if (!packetReleaseSent && ViaOffhandState.useTicks(player) <= 0) {
+                packetReleaseSent = true
+                ViaOffhandBridge.stopUse(player)
+            }
+            return
+        }
+
+        if (packetUseActive) {
+            if (!packetReleaseSent) {
+                packetReleaseSent = true
+                ViaOffhandBridge.releaseUse(player)
+            }
+            packetUseActive = false
+            packetReleaseSent = false
+        }
+
+        if (offhandCooldown > 0) {
+            offhandCooldown--
+            isEating = false
+            return
+        }
+
+        if (player.health < offhandHealth) {
+            if (ViaOffhandBridge.use(player, offhandAnimation)) {
+                isEating = true
+                packetUseActive = true
+                packetReleaseSent = false
+            }
+        } else {
+            isEating = false
         }
     }
 
@@ -1261,8 +1410,10 @@ object Gapple : Module("Gapple", Category.PLAYER) {
         // AirPlus 无全局进度条设施，复用 Legacy 的绘制（EdMoonlight 数据源为 movingPackets/32）
         if (mode == "Legacy") {
             drawProgressBar(width, height) { (ticks.toFloat() / c.toFloat()).coerceIn(0f, 1f) }
-        } else {
+        } else if (mode == "EdMoonlight") {
             drawProgressBar(width, height) { (movingPackets / 32f).coerceIn(0f, 1f) }
+        } else {
+            drawProgressBar(width, height) { getEatingProgress() }
         }
     }
 

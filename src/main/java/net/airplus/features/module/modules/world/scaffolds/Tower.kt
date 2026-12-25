@@ -295,5 +295,5 @@ object Tower : Configurable("Tower"), MinecraftInstance, Listenable {
         }
     }
 
-    override fun handleEvents() = Scaffold.handleEvents()
+    override fun handleEvents() = Scaffold.handleEvents() && Scaffold.scaffoldStyle == "Legacy"
 }

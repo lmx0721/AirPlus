@@ -162,6 +162,10 @@ dependencies {
     // QR code rendering for the NetEase / QQ music login flows
     shadowImpl("com.google.zxing:core:3.5.1")
 
+    // Win32 JNA（Wallpaper Engine 背景窗口抓帧）：运行时用游戏自带的 JNA 3.4.0（系统类路径），
+    // 不能打包 JNA 5：旧版在父类加载器上优先加载，且 JNI 符号绑定 com.sun.jna 无法重定位。
+    compileOnly("net.java.dev.jna:jna:3.4.0")
+
     // Nashorn (JS engine for the script system) - only available on the JDK 8 toolchain
     shadowImpl(files("libs/nashorn.jar"))
 

@@ -361,6 +361,10 @@ object RotationUtils : MinecraftInstance, Listenable {
     private fun limitAngleChange(
         currentRotation: Rotation, targetRotation: Rotation, settings: RotationSettings
     ): Rotation {
+        if (settings.exact) {
+            return Rotation(targetRotation.yaw, targetRotation.pitch)
+        }
+
         val (hSpeed, vSpeed) = if (settings.instant) {
             180f to 180f
         } else settings.horizontalSpeed to settings.verticalSpeed
@@ -949,7 +953,9 @@ object RotationUtils : MinecraftInstance, Listenable {
             settings.noise3Context = null
             settings.vapeContext = null
 
-            val newRotation = limitAngleChange(serverRotation, resetTarget, settings).fixedSensitivity()
+            val newRotation = limitAngleChange(serverRotation, resetTarget, settings).let {
+                if (settings.exact) it else it.fixedSensitivity()
+            }
             currentRotation = newRotation
 
             // 客户端视角模式（非服务器侧旋转）下同样把锁定后的回归旋转应用到玩家，
@@ -972,6 +978,8 @@ object RotationUtils : MinecraftInstance, Listenable {
             limitAngleChange(serverRotation, it, settings).let { rotation ->
                 if (!settings.applyServerSide) {
                     rotation.toPlayer(player)
+                } else if (settings.exact) {
+                    currentRotation = rotation.withLimitedPitch()
                 } else if (settings.aimMode == "Kiss") {
                     // Kiss 输出含 off-grid 抖动（±factor*gcd 偏移），不能吸附回 gcd 网格
                     currentRotation = rotation.withLimitedPitch()

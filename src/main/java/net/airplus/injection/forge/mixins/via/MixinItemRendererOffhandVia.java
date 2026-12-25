@@ -64,7 +64,7 @@ public abstract class MixinItemRendererOffhandVia {
         GlStateManager.enableRescaleNormal();
         GlStateManager.pushMatrix();
         try {
-            boolean blocking = !ViaOffhandState.using(player)
+            boolean blocking = !ViaOffhandState.animating(player)
                     && ViaModernShieldRenderer.isActivelyBlocking(player, itemToRender);
             float equip = 1F - (prevEquippedProgress + (equippedProgress - prevEquippedProgress) * partialTicks);
             if (!ViaModernWeaponRenderer.shouldRenderHand(player, false)) {
@@ -129,7 +129,7 @@ public abstract class MixinItemRendererOffhandVia {
             GlStateManager.disableCull();
             float equip = 1.0F - (airplus$previousOffhandEquipped
                     + (airplus$offhandEquipped - airplus$previousOffhandEquipped) * partialTicks);
-            boolean using = ViaOffhandState.using(mc.thePlayer)
+            boolean using = ViaOffhandState.animating(mc.thePlayer)
                     && ViaOffhandState.get(mc.thePlayer) == stack;
             if (ViaModernItemUsePhysics.isShield(stack)) {
                 ViaModernShieldRenderer.renderFirstPerson(mc.thePlayer, stack, true, using, equip,

@@ -123,24 +123,33 @@ public final class ViaOffhandBridge {
         return dispatch(user, () -> ViaOffhandPackets.swap(user));
     }
 
+    /** Swaps the main-hand and stored offhand stacks, predicting both sides locally. */
+    public static boolean swapHands(EntityPlayerSP player) {
+        UserConnection user = connection();
+        if (user == null || player == null || player.isSpectator()) return false;
+        ItemStack main = player.getHeldItem();
+        ItemStack offhand = ViaOffhandState.get(player);
+        if (player.isUsingItem()) player.clearItemInUse();
+        ViaOffhandState.stop(player);
+        // Predict the hand swap locally so the caller sees the moved stack before the server confirms it.
+        int slot = player.inventory.currentItem;
+        ViaOffhandState.set(player, main);
+        player.inventory.mainInventory[slot] = offhand;
+        if (!dispatch(user, () -> ViaOffhandPackets.swap(user))) {
+            ViaOffhandState.set(player, offhand);
+            player.inventory.mainInventory[slot] = main;
+            return false;
+        }
+        return true;
+    }
+
     /** Swaps the current main-hand stack with the offhand and immediately uses the new offhand stack. */
     public static boolean swapAndUse(EntityPlayerSP player) {
         UserConnection user = connection();
         if (user == null || player == null || player.isSpectator()) return false;
         ItemStack main = player.getHeldItem();
         if (main == null || main.stackSize <= 0) return false;
-        ItemStack oldOffhand = ViaOffhandState.get(player);
-        if (player.isUsingItem()) player.clearItemInUse();
-        ViaOffhandState.stop(player);
-        // Predict the hand swap locally so use() sees the moved stack before the server confirms it.
-        int slot = player.inventory.currentItem;
-        ViaOffhandState.set(player, main);
-        player.inventory.mainInventory[slot] = oldOffhand;
-        if (!dispatch(user, () -> ViaOffhandPackets.swap(user))) {
-            ViaOffhandState.set(player, oldOffhand);
-            player.inventory.mainInventory[slot] = main;
-            return false;
-        }
+        if (!swapHands(player)) return false;
         return use(player);
     }
 
@@ -209,6 +218,10 @@ public final class ViaOffhandBridge {
     }
 
     public static boolean use(EntityPlayerSP player) {
+        return use(player, true);
+    }
+
+    public static boolean use(EntityPlayerSP player, boolean animate) {
         final UserConnection user = connection();
         final ItemStack stack = ViaOffhandState.get(player);
         if (user == null || stack == null) return false;
@@ -216,7 +229,7 @@ public final class ViaOffhandBridge {
         sync(Minecraft.getMinecraft());
         final float yaw=player.rotationYaw, pitch=player.rotationPitch;
         if (!dispatch(user, () -> ViaOffhandPackets.use(user,yaw,pitch))) return false;
-        beginLocalUse(player, stack);
+        beginLocalUse(player, stack, animate);
         return true;
     }
 
@@ -248,19 +261,23 @@ public final class ViaOffhandBridge {
     }
 
     private static void beginLocalUse(EntityPlayerSP player, ItemStack stack) {
+        beginLocalUse(player, stack, true);
+    }
+
+    private static void beginLocalUse(EntityPlayerSP player, ItemStack stack, boolean animate) {
         if (ViaModernItemUsePhysics.isSpear(stack)) {
-            ViaOffhandState.begin(player, 72000);
+            ViaOffhandState.begin(player, 72000, animate);
         } else if (ViaModernItemUsePhysics.isShield(stack)) {
-            if(!ViaOffhandState.shieldCoolingDown(player)) ViaOffhandState.begin(player,72000);
+            if(!ViaOffhandState.shieldCoolingDown(player)) ViaOffhandState.begin(player,72000,animate);
         }
         else if (ViaModernItemUsePhysics.isCrossbow(stack)) {
-            if (!ViaModernItemUsePhysics.isChargedCrossbow(stack) && hasProjectile(player,true,false)) ViaOffhandState.begin(player,72000);
+            if (!ViaModernItemUsePhysics.isChargedCrossbow(stack) && hasProjectile(player,true,false)) ViaOffhandState.begin(player,72000,animate);
         } else {
             EnumAction action=stack.getItemUseAction();
             if (action==EnumAction.EAT && !player.canEat(false) && stack.getItem()!=net.minecraft.init.Items.golden_apple) return;
             if (action==EnumAction.BOW && !hasProjectile(player,false,false)) return;
             if (!(stack.getItem() instanceof ItemSword) && (action==EnumAction.EAT || action==EnumAction.DRINK || action==EnumAction.BOW || action==EnumAction.BLOCK)) {
-                ViaOffhandState.begin(player,Math.max(1,stack.getMaxItemUseDuration()));
+                ViaOffhandState.begin(player,Math.max(1,stack.getMaxItemUseDuration()),animate);
             }
         }
     }
@@ -272,6 +289,12 @@ public final class ViaOffhandBridge {
 
     public static void stopUse(EntityPlayerSP player) {
         if (!ViaOffhandState.using(player)) return;
+        releaseUse(player);
+    }
+
+    /** Sends the release packet even if the server already completed the use. */
+    public static void releaseUse(EntityPlayerSP player) {
+        if (player == null) return;
         Minecraft.getMinecraft().playerController.onStoppedUsingItem(player);
         ViaOffhandState.stop(player);
     }

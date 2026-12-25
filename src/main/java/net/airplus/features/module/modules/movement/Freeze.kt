@@ -16,7 +16,7 @@ import net.airplus.utils.client.PacketUtils.sendPacket
 import net.airplus.utils.extras.StuckUtils
 import net.minecraft.init.Items
 import net.minecraft.network.play.client.C03PacketPlayer
-import net.minecraft.network.play.client.C03PacketPlayer.C04PacketPlayerPosition
+import net.minecraft.network.play.client.C03PacketPlayer.C05PacketPlayerLook
 import net.minecraft.network.play.client.C08PacketPlayerBlockPlacement
 import net.minecraft.network.play.server.S08PacketPlayerPosLook
 
@@ -83,11 +83,11 @@ object Freeze : Module("Freeze", Category.MOVEMENT) {
                 StuckUtils.stopStuck()
             }
 
-            // 在该使用物品包发出前先补一个当前位置包，保证服务端收到这次"解冻 tick"的移动更新
+            // 在该使用物品包发出前先补一个 C03 视角包，让服务端视角同步到当前客户端朝向
             val player = mc.thePlayer
             if (player != null) {
                 sendPacket(
-                    C04PacketPlayerPosition(player.posX, player.posY, player.posZ, player.onGround),
+                    C05PacketPlayerLook(player.rotationYaw, player.rotationPitch, player.onGround),
                     triggerEvent = false
                 )
             }

@@ -52,9 +52,11 @@ object NoSlow : Module("NoSlow", Category.MOVEMENT, gameDetecting = false) {
 
     val consumeMode by choices(
         "ConsumeMode",
-        arrayOf("None", "UpdatedNCP", "AAC5", "SwitchItem", "InvalidC08", "Intave", "Drop", "Vision", "Rise", "50%", "Offhand"),
+        arrayOf("None", "UpdatedNCP", "AAC5", "SwitchItem", "InvalidC08", "Intave", "Drop", "Vision", "Rise", "50%", "Offhand", "blink"),
         "None"
     )
+
+    private val offhandWaitTicks by int("OffhandWaitTicks", 1, 0..20) { consumeMode == "Offhand" }
 
     private val consumeForwardMultiplier by float("ConsumeForwardMultiplier", 1f, 0.2F..1f)
     private val consumeStrafeMultiplier by float("ConsumeStrafeMultiplier", 1f, 0.2F..1f)
@@ -101,7 +103,18 @@ object NoSlow : Module("NoSlow", Category.MOVEMENT, gameDetecting = false) {
     // Offhand 模式：食物已通过 Via 交换到副手使用
     private var offhandSwapped = false
     private var offhandSavedMainItem: Item? = null
+    private var offhandSwapSlot = -1
     private var offhandHintTick = -100
+    // Offhand 模式（物品原本就在副手）：先切回主手，等待 OffhandWaitTicks 后再切回副手并重新使用
+    private var offhandReswapStage = 0
+    private var offhandReswapTicks = 0
+
+    // blink 模式（Southside NoSlow）
+    private var blinkUsing = false
+    private var blinkUseTickCounter = 0
+    private var blinkWasSlowdownActive = false
+    private var blinkPausePhase = false
+    private var blinkPauseTimer = 0
 
     // 触发 NoSlowRise 对象初始化（注册事件监听）
     private val noSlowRiseListener = NoSlowRise
@@ -116,13 +129,33 @@ object NoSlow : Module("NoSlow", Category.MOVEMENT, gameDetecting = false) {
         BlinkTimer.reset()
         BlinkUtils.unblink()
         slow50Tick = 0
+        blinkUsing = false
+        blinkUseTickCounter = 0
+        blinkWasSlowdownActive = false
+        blinkPausePhase = false
+        blinkPauseTimer = 0
+        if (offhandReswapStage != 0) {
+            val player = mc.thePlayer
+            if (player != null && offhandAvailable()) {
+                ViaOffhandBridge.swapHands(player)
+            }
+            offhandReswapStage = 0
+            offhandReswapTicks = 0
+            offhandSwapped = false
+            offhandSavedMainItem = null
+            offhandSwapSlot = -1
+        }
         if (offhandSwapped) {
             val player = mc.thePlayer
-            if (player != null && offhandAvailable() && player.heldItem?.item == offhandSavedMainItem) {
+            if (player != null && offhandAvailable() &&
+                player.inventory.currentItem == offhandSwapSlot &&
+                player.heldItem?.item == offhandSavedMainItem
+            ) {
                 ViaOffhandBridge.swap(player)
             }
             offhandSwapped = false
             offhandSavedMainItem = null
+            offhandSwapSlot = -1
         }
     }
 
@@ -137,39 +170,136 @@ object NoSlow : Module("NoSlow", Category.MOVEMENT, gameDetecting = false) {
         }
     }
 
+    private fun isConsumableStack(stack: ItemStack?): Boolean {
+        val item = stack?.item ?: return false
+        return (consumeFoodOnly && item is ItemFood) ||
+            (consumeDrinkOnly && (item is ItemBucketMilk || item is ItemPotion && !ItemPotion.isSplash(stack.metadata)))
+    }
+
+    /** 副手正在通过 Via 使用物品时返回其物品栈（不限定可消耗物品）。 */
+    private fun offhandUsingStack(player: EntityPlayerSP): ItemStack? {
+        if (!offhandAvailable() || !ViaOffhandState.using(player)) return null
+        return ViaOffhandState.get(player)
+    }
+
+    /** 副手已在通过 Via 使用可消耗物品时返回其物品栈。 */
+    private fun offhandConsumingStack(player: EntityPlayerSP): ItemStack? {
+        return offhandUsingStack(player)?.takeIf { isConsumableStack(it) }
+    }
+
+    /**
+     * Offhand 模式禁止使用物品的时机：
+     * - 主手消耗品必须先切换到副手（offhandSwapped 且正在使用副手之前/之后换回之前）才能使用；
+     * - 物品原本就在副手：切回主手等待 OffhandWaitTicks 并重新切回副手之前全程禁止使用；
+     * - 使用下一个物品前同样要按上述逻辑再切换一次。
+     */
+    fun isOffhandUseBlocked(): Boolean = isOffhandUseBlocked(mc.thePlayer)
+
+    fun isOffhandUseBlocked(player: EntityPlayerSP?): Boolean {
+        if (consumeMode != "Offhand") return false
+        player ?: return false
+        if (!offhandAvailable()) return false
+        if (offhandReswapStage != 0 || offhandSwapped) return true
+        return isConsumableStack(player.heldItem)
+    }
+
+    private fun stopUseDuringReswap(player: EntityPlayerSP) {
+        if (player.isUsingItem) {
+            player.clearItemInUse()
+            sendPacket(C07PacketPlayerDigging(RELEASE_USE_ITEM, BlockPos.ORIGIN, EnumFacing.DOWN))
+        }
+    }
+
     /** 食物模式 Offhand：把正在食用的物品切到副手槽位并用副手使用。 */
     private fun handleOffhandConsume(player: EntityPlayerSP) {
         if (consumeMode != "Offhand") {
+            if (offhandReswapStage != 0) {
+                if (offhandAvailable()) ViaOffhandBridge.swapHands(player)
+                offhandReswapStage = 0
+                offhandReswapTicks = 0
+            }
             if (offhandSwapped) {
-                if (offhandAvailable() && player.heldItem?.item == offhandSavedMainItem) {
+                if (offhandAvailable() && player.inventory.currentItem == offhandSwapSlot &&
+                    player.heldItem?.item == offhandSavedMainItem
+                ) {
                     ViaOffhandBridge.swap(player)
                 }
                 offhandSwapped = false
                 offhandSavedMainItem = null
+                offhandSwapSlot = -1
+            }
+            return
+        }
+
+        if (offhandReswapStage != 0) {
+            // 已把副手物品切回主手，等待 OffhandWaitTicks 后再按主手物品的 Offhand 逻辑执行
+            if (--offhandReswapTicks > 0) {
+                stopUseDuringReswap(player)
+                return
+            }
+            offhandReswapStage = 0
+            val held = player.heldItem
+            val consumable = held != null && ((consumeFoodOnly && held.item is ItemFood) ||
+                (consumeDrinkOnly && (held.item is ItemPotion || held.item is ItemBucketMilk)))
+            if (offhandAvailable() && consumable && (player.isUsingItem || mc.gameSettings.keyBindUseItem.isKeyDown)) {
+                handleMainHandOffhandConsume(player, allowUseKey = true)
+                if (!offhandSwapped && offhandAvailable()) {
+                    // swapAndUse 失败时恢复原状
+                    ViaOffhandBridge.swapHands(player)
+                    offhandSavedMainItem = null
+                    offhandSwapSlot = -1
+                }
+            } else {
+                if (offhandAvailable()) ViaOffhandBridge.swapHands(player)
+                offhandSwapped = false
+                offhandSavedMainItem = null
+                offhandSwapSlot = -1
             }
             return
         }
 
         if (offhandSwapped) {
-            if (player.heldItem?.item != offhandSavedMainItem) {
-                // 玩家手动切换了主手物品，不再强行换回
+            if (player.inventory.currentItem != offhandSwapSlot || player.heldItem?.item != offhandSavedMainItem) {
+                // 玩家手动切换了主手物品/槽位，不再强行换回；
+                // 使用下一个物品前会再按「切到副手再使用」的流程走一次
                 offhandSwapped = false
                 offhandSavedMainItem = null
+                offhandSwapSlot = -1
                 return
             }
-            if (!player.isUsingItem && !mc.gameSettings.keyBindUseItem.isKeyDown) {
+            // 使用结束（包括吃完后仍按住使用键）立即切回主手，下次使用再切回副手重新触发
+            if (!player.isUsingItem) {
                 if (offhandAvailable()) ViaOffhandBridge.swap(player)
                 offhandSwapped = false
                 offhandSavedMainItem = null
+                offhandSwapSlot = -1
             }
             return
         }
 
+        // 物品已经在副手并被使用：先切回主手，等待 OffhandWaitTicks 后再切回副手重新使用
+        // （服务器重新进入副手使用状态后才会 NoSlow）
+        if (offhandConsumingStack(player) != null) {
+            val mainItem = player.heldItem?.item
+            if (offhandAvailable() && ViaOffhandBridge.swapHands(player)) {
+                offhandReswapStage = 1
+                offhandReswapTicks = offhandWaitTicks
+                offhandSavedMainItem = mainItem
+            }
+            return
+        }
+
+        handleMainHandOffhandConsume(player, allowUseKey = true)
+    }
+
+    /** Offhand 模式处理主手消耗品：切到副手并开始使用。 */
+    private fun handleMainHandOffhandConsume(player: EntityPlayerSP, allowUseKey: Boolean) {
         val heldItem = player.heldItem ?: return
         val item = heldItem.item
         val consumable = (consumeFoodOnly && item is ItemFood) ||
             (consumeDrinkOnly && (item is ItemPotion || item is ItemBucketMilk))
-        if (!consumable || !player.isUsingItem) return
+        if (!consumable) return
+        if (!player.isUsingItem && !(allowUseKey && mc.gameSettings.keyBindUseItem.isKeyDown)) return
 
         if (!offhandAvailable()) {
             notifyOffhandUnavailable(player)
@@ -177,9 +307,11 @@ object NoSlow : Module("NoSlow", Category.MOVEMENT, gameDetecting = false) {
         }
 
         val oldOffhandItem = ViaOffhandState.get(player)?.item
+        val slot = player.inventory.currentItem
         if (ViaOffhandBridge.swapAndUse(player)) {
             offhandSwapped = true
             offhandSavedMainItem = oldOffhandItem
+            offhandSwapSlot = slot
         }
     }
 
@@ -191,6 +323,8 @@ object NoSlow : Module("NoSlow", Category.MOVEMENT, gameDetecting = false) {
         if (offhandSwapped) return@handler
         val heldItem = player.heldItem ?: return@handler
         val isUsingItem = usingItemFunc()
+        // 副手正在使用物品时不能再套用主手（剑）的 NoSlow 包，否则会打断副手使用并回弹
+        val offhandUsing = offhandAvailable() && ViaOffhandState.using(player)
 
         if (!hasMotion && !shouldSwap)
             return@handler
@@ -261,7 +395,7 @@ object NoSlow : Module("NoSlow", Category.MOVEMENT, gameDetecting = false) {
             }
         }
 
-        if (heldItem.item is ItemSword && isUsingItem) {
+        if (heldItem.item is ItemSword && isUsingItem && !offhandUsing) {
             when (swordMode.lowercase()) {
                 "ncp" ->
                     when (event.eventState) {
@@ -321,6 +455,24 @@ object NoSlow : Module("NoSlow", Category.MOVEMENT, gameDetecting = false) {
         if (event.isCancelled || shouldSwap)
             return@handler
 
+        // Offhand 模式：切换到副手/切回副手之前禁止使用物品，主手使用包一律吞掉
+        val offhandActuallyUsing = offhandSwapped && ViaOffhandState.using(player)
+        if (isOffhandUseBlocked(player) && !offhandActuallyUsing &&
+            packet is C08PacketPlayerBlockPlacement && packet.placedBlockDirection == 255
+        ) {
+            val packetItem = packet.stack?.item
+            if (packetItem == null || packetItem == player.heldItem?.item) {
+                event.cancelEvent()
+                stopUseDuringReswap(player)
+                return@handler
+            }
+        }
+
+        if (consumeMode == "blink" && blinkUsing) {
+            BlinkUtils.blink(packet, event)
+            return@handler
+        }
+
         // Vision 模式 —— 纯视觉：格挡/进食/拉弓只在本地渲染，相关使用物品包一律取消，
         // 服务器全程无感知。覆盖状态放宽为三种兜底（任一满足即取消）：
         //   1. 客户端正在使用物品（isUsingItem / KillAura 起挡）；
@@ -328,8 +480,9 @@ object NoSlow : Module("NoSlow", Category.MOVEMENT, gameDetecting = false) {
         //   3. 手持对应物品时 KillAura 的 packet 格挡状态（直发的 C08/C07）。
         val visionHeldItem = player.heldItem?.item
         val useKeyHeld = mc.gameSettings.keyBindUseItem.isKeyDown
+        val offhandUsingAny = offhandAvailable() && ViaOffhandState.using(player)
 
-        val visionSword = visionHeldItem is ItemSword && swordMode == "Vision" && (usingItemFunc() || useKeyHeld)
+        val visionSword = visionHeldItem is ItemSword && swordMode == "Vision" && !offhandUsingAny && (usingItemFunc() || useKeyHeld)
         val visionConsume = visionHeldItem != null && isConsumable(visionHeldItem) &&
             consumeMode == "Vision" && (player.isUsingItem || useKeyHeld)
         val visionBow = visionHeldItem is ItemBow && bowPacket == "Vision" && (player.isUsingItem || useKeyHeld)
@@ -424,7 +577,7 @@ object NoSlow : Module("NoSlow", Category.MOVEMENT, gameDetecting = false) {
                 is C03PacketPlayer -> {
                     if (swordMode == "Blink") {
                         if (player.isMoving) {
-                            if (player.heldItem?.item is ItemSword && usingItemFunc()) {
+                            if (player.heldItem?.item is ItemSword && usingItemFunc() && !offhandUsingAny) {
                                 if (shouldBlink)
                                     BlinkUtils.blink(packet, event)
                             } else {
@@ -459,12 +612,33 @@ object NoSlow : Module("NoSlow", Category.MOVEMENT, gameDetecting = false) {
             return@handler
 
         val player = mc.thePlayer
+        if (consumeMode != "blink") {
+            blinkWasSlowdownActive = false
+            blinkPausePhase = false
+            blinkPauseTimer = 0
+        }
+        if (consumeMode == "blink" && player != null && player.isUsingItem &&
+            player.heldItem?.item !is ItemBow && isConsumableStack(player.heldItem)
+        ) {
+            handleBlinkSlowdown(event, player)
+            return@handler
+        }
         val heldItem = player?.heldItem?.item
+        val offhandStack = player?.let { offhandUsingStack(it) }
+        val offhandUsing = offhandStack != null
+        val offhandConsuming = offhandUsing && isConsumableStack(offhandStack)
+        val activeItem = if (offhandUsing) offhandStack.item else heldItem
 
-        val categoryMode = when (heldItem) {
-            is ItemSword -> swordMode
-            is ItemFood, is ItemPotion, is ItemBucketMilk -> consumeMode
-            is ItemBow -> bowPacket
+        val categoryMode = when {
+            offhandUsing -> when (activeItem) {
+                is ItemFood, is ItemPotion, is ItemBucketMilk -> consumeMode
+                is ItemBow -> bowPacket
+                is ItemSword -> swordMode
+                else -> null
+            }
+            heldItem is ItemSword -> swordMode
+            heldItem is ItemFood || heldItem is ItemPotion || heldItem is ItemBucketMilk -> consumeMode
+            heldItem is ItemBow -> bowPacket
             else -> null
         }
 
@@ -479,8 +653,7 @@ object NoSlow : Module("NoSlow", Category.MOVEMENT, gameDetecting = false) {
         }
 
         if (consumeMode == "Offhand" && player != null) {
-            val usingOffhand = offhandSwapped ||
-                (ViaOffhandBridge.active() && ViaOffhandState.using(player))
+            val usingOffhand = offhandSwapped || offhandConsuming
             if (usingOffhand) {
                 if (offhandAvailable()) {
                     event.forward = 1f
@@ -503,9 +676,9 @@ object NoSlow : Module("NoSlow", Category.MOVEMENT, gameDetecting = false) {
             }
         }
 
-        if (heldItem !is ItemSword) {
-            if (!consumeFoodOnly && heldItem is ItemFood ||
-                !consumeDrinkOnly && (heldItem is ItemPotion || heldItem is ItemBucketMilk)
+        if (activeItem !is ItemSword) {
+            if (!consumeFoodOnly && activeItem is ItemFood ||
+                !consumeDrinkOnly && (activeItem is ItemPotion || activeItem is ItemBucketMilk)
             ) {
                 return@handler
             }
@@ -514,8 +687,78 @@ object NoSlow : Module("NoSlow", Category.MOVEMENT, gameDetecting = false) {
                 return@handler
         }
 
-        event.forward = getMultiplier(heldItem, true)
-        event.strafe = getMultiplier(heldItem, false)
+        event.forward = getMultiplier(activeItem, true)
+        event.strafe = getMultiplier(activeItem, false)
+    }
+
+    private fun handleBlinkSlowdown(event: SlowDownEvent, player: EntityPlayerSP) {
+        val shouldActivate = player.itemInUseDuration % 3 != 0
+        if (shouldActivate) {
+            if (!blinkWasSlowdownActive) {
+                blinkPausePhase = true
+                blinkPauseTimer = 0
+                blinkWasSlowdownActive = true
+                return
+            }
+
+            if (blinkPausePhase) {
+                blinkPauseTimer--
+                if (blinkPauseTimer <= 0) {
+                    blinkPausePhase = false
+                    event.forward = 1f
+                    event.strafe = 1f
+                    player.isSprinting = true
+                }
+                return
+            }
+
+            event.forward = 1f
+            event.strafe = 1f
+            player.isSprinting = true
+        } else {
+            blinkWasSlowdownActive = false
+            blinkPausePhase = false
+            blinkPauseTimer = 0
+        }
+    }
+
+    private fun handleBlinkUse() {
+        val player = mc.thePlayer
+        if (consumeMode != "blink") {
+            if (blinkUsing) {
+                blinkUsing = false
+                blinkUseTickCounter = 0
+                BlinkUtils.unblink()
+            }
+            return
+        }
+        if (player == null) return
+
+        val activeItem = player.itemInUse?.item
+        val valid = player.isUsingItem && activeItem != null && activeItem !is ItemBow &&
+            player.itemInUseDuration > 16
+        if (blinkUsing) blinkUseTickCounter++
+        if (valid && !blinkUsing) {
+            blinkUsing = true
+            blinkUseTickCounter = player.itemInUseDuration
+        }
+        if (blinkUsing && (blinkUseTickCounter >= 32 || !player.isUsingItem)) {
+            blinkUsing = false
+            blinkUseTickCounter = 0
+            BlinkUtils.unblink()
+        }
+    }
+
+    val onUpdate = handler<UpdateEvent> {
+        handleBlinkUse()
+    }
+
+    val onWorld = handler<WorldEvent> {
+        if (blinkUsing) {
+            blinkUsing = false
+            blinkUseTickCounter = 0
+            BlinkUtils.unblink()
+        }
     }
 
     private fun getMultiplier(item: Item?, isForward: Boolean) = when (item) {

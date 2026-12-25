@@ -11,6 +11,7 @@ import net.airplus.event.EventManager;
 import net.airplus.event.EventState;
 import net.airplus.event.PacketEvent;
 import net.airplus.utils.client.PPSCounter;
+import net.airplus.utils.client.ServerPacketManager;
 import net.airplus.via.ViaHooks;
 import net.minecraft.network.NettyEncryptingEncoder;
 import net.minecraft.network.NetworkManager;
@@ -73,6 +74,11 @@ public abstract class MixinNetworkManager {
         EventManager.INSTANCE.call(event);
 
         if (event.isCancelled()) {
+            callback.cancel();
+            return;
+        }
+
+        if (ServerPacketManager.INSTANCE.onPacket(packet)) {
             callback.cancel();
             return;
         }

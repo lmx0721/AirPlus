@@ -7,10 +7,13 @@ package net.airplus.features.module.modules.combat
 
 import net.airplus.features.module.Category
 import net.airplus.features.module.Module
+import net.airplus.via.ViaOffhandState
+import net.minecraft.enchantment.Enchantment
+import net.minecraft.enchantment.EnchantmentHelper
 
 object KeepSprint : Module("KeepSprint", Category.COMBAT) {
 
-    val mode by choices("Mode", arrayOf("Legacy", "Rise"), "Legacy")
+    val mode by choices("Mode", arrayOf("Legacy", "Rise", "SSNG"), "Legacy")
 
     // ===== Legacy（原行为：统一运动衰减） =====
     val motionAfterAttackOnGround by float("MotionAfterAttackOnGround", 0.6f, 0.0f..1f) { mode == "Legacy" }
@@ -38,6 +41,17 @@ object KeepSprint : Module("KeepSprint", Category.COMBAT) {
 
     val isRise
         get() = mode == "Rise"
+
+    val isSSNG
+        get() = mode == "SSNG"
+
+    /** SSNG（SouthsideNextGen）：主手/副手都没有击退附魔时才保持疾跑与速度。 */
+    fun canKeepSprint(): Boolean {
+        val player = mc.thePlayer ?: return false
+        if (EnchantmentHelper.getEnchantmentLevel(Enchantment.knockback.effectId, player.heldItem) > 0) return false
+        val offhand = ViaOffhandState.get(player) ?: return true
+        return EnchantmentHelper.getEnchantmentLevel(Enchantment.knockback.effectId, offhand) <= 0
+    }
 
     /**
      * 由 MixinEntityPlayer 在 attackTargetEntityWithCurrentItem 的 0.6 常量处调用（仅疾跑时）。

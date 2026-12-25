@@ -7,6 +7,10 @@ package net.airplus.utils.inventory
 
 import net.airplus.injection.implementations.IMixinItemStack
 import net.airplus.utils.client.MinecraftInstance
+import net.airplus.via.ViaModernItemModels
+import net.airplus.viaversion.vialoadingbase.ViaLoadingBase
+import net.airplus.viaversion.viamcp.ViaMCP
+import com.viaversion.viaversion.api.protocol.version.ProtocolVersion
 import net.minecraft.enchantment.Enchantment
 import net.minecraft.entity.player.EntityPlayer
 import net.minecraft.inventory.Container
@@ -144,9 +148,21 @@ fun ItemStack?.isEmpty(): Boolean {
 fun ItemStack?.hasItemAgePassed(delay: Int) =
     this == null || System.currentTimeMillis() - (this as IMixinItemStack).itemDelay >= delay
 
-val ItemStack.attackDamage
-    get() = (attributeModifiers["generic.attackDamage"].firstOrNull()?.amount ?: 1.0) +
-        1.25 * getEnchantmentLevel(Enchantment.sharpness)
+val ItemStack.attackDamage: Double
+    get() {
+        val sharpness = getEnchantmentLevel(Enchantment.sharpness)
+        val via19 = ViaMCP.isReady() &&
+            ViaLoadingBase.getInstance().targetVersion.isNewerThanOrEqualTo(ProtocolVersion.v1_9)
+        if (via19) {
+            val modernBase = ViaModernItemModels.modernBaseAttackDamage(this)
+            if (modernBase >= 0f) {
+                val sharpnessBonus = if (sharpness > 0) 0.5 * sharpness + 0.5 else 0.0
+                return modernBase + sharpnessBonus
+            }
+        }
+        return (attributeModifiers["generic.attackDamage"].firstOrNull()?.amount ?: 1.0) +
+            1.25 * sharpness
+    }
 
 fun ItemStack.isSplashPotion() = item is ItemPotion && ItemPotion.isSplash(metadata)
 

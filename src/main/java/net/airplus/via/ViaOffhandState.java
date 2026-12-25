@@ -23,6 +23,12 @@ public final class ViaOffhandState {
 
     public static ItemStack useStack(EntityPlayer player) { return using(player) ? get(player) : null; }
 
+    /** Whether the client should render the offhand use animation (false for silent auto-apple uses). */
+    public static boolean animating(EntityPlayer player) {
+        Entry entry = PLAYERS.get(player);
+        return entry != null && entry.using && entry.item != null && !entry.silent;
+    }
+
     /** Remaining duration, matching EntityPlayer.getItemInUseCount. */
     public static int useTicks(EntityPlayer player) {
         Entry entry = PLAYERS.get(player);
@@ -44,9 +50,14 @@ public final class ViaOffhandState {
     }
 
     public static void begin(EntityPlayer player, int duration) {
+        begin(player, duration, true);
+    }
+
+    public static void begin(EntityPlayer player, int duration, boolean animate) {
         Entry entry = entry(player);
         if (entry.item == null) return;
         entry.using = true;
+        entry.silent = !animate;
         entry.remaining = duration;
         player.setItemInUse(entry.item, duration);
     }
@@ -56,6 +67,7 @@ public final class ViaOffhandState {
         Entry entry = PLAYERS.get(player);
         if (entry == null || !entry.using) return;
         entry.using = false;
+        entry.silent = false;
         entry.remaining = 0;
         player.clearItemInUse();
     }
@@ -63,7 +75,7 @@ public final class ViaOffhandState {
     /** Native release callback already owns clearing itemInUse. */
     public static void released(EntityPlayer player) {
         Entry entry=PLAYERS.get(player);
-        if(entry!=null){entry.using=false;entry.remaining=0;}
+        if(entry!=null){entry.using=false;entry.silent=false;entry.remaining=0;}
     }
     static void shieldCooldown(EntityPlayer player,int ticks) { entry(player).shieldCooldown=Math.max(0,ticks); }
     public static boolean shieldCoolingDown(EntityPlayer player) { Entry entry=PLAYERS.get(player); return entry!=null && entry.shieldCooldown>0; }
@@ -114,6 +126,7 @@ public final class ViaOffhandState {
     private static final class Entry {
         ItemStack item;
         boolean using;
+        boolean silent;
         int remaining;
         int shieldCooldown;
         int swingTicks = -1;

@@ -212,6 +212,23 @@ public final class ViaHooks {
         catch (Throwable failure) { failed("同步普通攻击挥手顺序", failure); }
     }
 
+    /** SlowDownEvent 本次 onLivingUpdate 最终应用的输入倍率（默认 0.2，NoSlow 等模块可覆盖）。 */
+    private static float slowDownStrafe = 0.2F;
+    private static float slowDownForward = 0.2F;
+
+    public static void recordSlowDown(float strafe, float forward) {
+        slowDownStrafe = strafe;
+        slowDownForward = forward;
+    }
+
+    public static float slowDownStrafe() {
+        return slowDownStrafe;
+    }
+
+    public static float slowDownForward() {
+        return slowDownForward;
+    }
+
     /**
      * Whether using an item keeps the player from starting to sprint. Plain 1.8: always while an
      * item is in use. On a translated connection the newer rules apply (a spear does not).

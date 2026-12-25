@@ -71,9 +71,9 @@ public abstract class MixinEntityPlayerSPItemUseVia {
         // A sprint that is already running goes on while an item is used (26.3 only keeps one
         // from starting), so the check that follows reads the input unscaled then; the movement
         // itself is scaled before travel, below.
-        float multiplier = player.isSprinting() ? 1.0F : ViaModernItemUsePhysics.speedMultiplier(current);
-        player.movementInput.moveStrafe = airplus$realUseStrafe * multiplier;
-        player.movementInput.moveForward = airplus$realUseForward * multiplier;
+        float modern = player.isSprinting() ? 1.0F : ViaModernItemUsePhysics.speedMultiplier(current);
+        player.movementInput.moveStrafe = airplus$realUseStrafe * airplus$slowFactor(ViaHooks.slowDownStrafe(), modern);
+        player.movementInput.moveForward = airplus$realUseForward * airplus$slowFactor(ViaHooks.slowDownForward(), modern);
         if (ViaModernItemUsePhysics.canSprint(current)) sprintToggleTimer = airplus$realUseSprintToggle;
     }
 
@@ -96,10 +96,19 @@ public abstract class MixinEntityPlayerSPItemUseVia {
             return;
         }
         ItemStack current = player.getItemInUse();
-        float multiplier = ViaModernItemUsePhysics.speedMultiplier(current);
-        player.movementInput.moveStrafe = airplus$realUseStrafe * multiplier;
-        player.movementInput.moveForward = airplus$realUseForward * multiplier;
+        float modern = ViaModernItemUsePhysics.speedMultiplier(current);
+        player.movementInput.moveStrafe = airplus$realUseStrafe * airplus$slowFactor(ViaHooks.slowDownStrafe(), modern);
+        player.movementInput.moveForward = airplus$realUseForward * airplus$slowFactor(ViaHooks.slowDownForward(), modern);
         // Using an item keeps a sprint from starting (ViaHooks.usingPreventsSprint); it does not end one.
+    }
+
+    /**
+     * SlowDownEvent 处理器的结果（NoSlow 等）以 0.2 为起点设置绝对倍率；被模块改写时以模块为准，
+     * 否则使用现代版本按物品决定的默认减速倍率。
+     */
+    @Unique
+    private static float airplus$slowFactor(float eventFactor, float modernFactor) {
+        return Math.abs(eventFactor - 0.2F) > 1.0E-4F ? eventFactor : modernFactor;
     }
 
     @Unique

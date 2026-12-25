@@ -1,4 +1,4 @@
-{
+﻿{
     "locale": "en_US",
     "contributors": [
         "1zuna",
@@ -373,6 +373,8 @@
         "module.safeWalk.description": "Prevents you from falling down as if you were sneaking.",
         
         "module.scaffold.description": "Automatically places blocks beneath your feet.",
+
+
         
         "module.serverCrasher.description": "Allows you to crash certain server.",
         

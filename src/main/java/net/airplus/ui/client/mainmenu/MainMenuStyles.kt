@@ -15,17 +15,22 @@ import net.airplus.injection.forge.StartupSplash
 import net.airplus.ui.client.GuiMainMenu
 import net.airplus.ui.client.GuiMainMenuSettings
 import net.airplus.ui.font.Fonts
+import net.airplus.utils.client.ClientUtils.LOGGER
 import net.airplus.utils.io.FileFilters
 import net.airplus.utils.io.MiscUtils
 import net.airplus.utils.io.MiscUtils.showErrorPopup
 import net.airplus.utils.render.RenderUtils
+import net.airplus.utils.render.shader.Background
 import net.airplus.utils.render.shader.FluxBlobShader
 import net.airplus.utils.render.shader.MenuShaderBackground
+import net.airplus.utils.render.shader.WallpaperEngineBackground
+import net.airplus.utils.render.wallpaper.WallpaperEngine
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.ScaledResolution
 import net.minecraft.util.ResourceLocation
 import org.lwjgl.opengl.GL11
 import java.awt.Color
+import java.io.File
 
 /**
  * 主菜单风格统一管理（迁移自 AirClient MainMenuStyles）。
@@ -176,12 +181,16 @@ object MainMenuStyles {
     @JvmStatic
     fun backgroundDisplayName(raw: Int): String {
         val idx = backgroundImageIndex(raw)
-        return if (isShaderBackground(idx)) {
-            MenuShaderBackground.displayName(MENU_SHADERS[idx - BACKGROUND_IMAGE_NAMES.size])
-        } else {
-            BACKGROUND_IMAGE_NAMES[idx]
+        return when {
+            idx == FLUX_BACKGROUND_INDEX && isWallpaperEngineActive() -> "Wallpaper Engine"
+            isShaderBackground(idx) -> MenuShaderBackground.displayName(MENU_SHADERS[idx - BACKGROUND_IMAGE_NAMES.size])
+            else -> BACKGROUND_IMAGE_NAMES[idx]
         }
     }
+
+    /** 当前是否正在使用 Wallpaper Engine 背景。 */
+    @JvmStatic
+    fun isWallpaperEngineActive(): Boolean = AirPlus.background is WallpaperEngineBackground
 
     /**
      * 在缩略图区域内预览指定背景（Flux 动态 / 图片），用于 Menu Settings 缩略图行。
@@ -209,6 +218,8 @@ object MainMenuStyles {
 
         AirPlus.background = try {
             // 复制到客户端目录（保留扩展名），下次启动时由 FileManager.loadBackground 恢复
+            // 先清掉所有旧的自定义背景文件（含 .we），避免残留文件在删除新背景后“复活”
+            existingBackgroundFile()?.deleteRecursively()
             val target = backgroundFileFor(file.extension)
             if (target.exists()) target.deleteRecursively()
             file.copyTo(target)
@@ -230,6 +241,57 @@ object MainMenuStyles {
             ClientConfiguration.customMenuBackgroundImageIndex = backgroundImageIndex(0)
             FileManager.saveConfig(valuesConfig)
         }
+    }
+
+    /**
+     * 应用内置背景（图片 / shader / Flux 默认）：释放本地自定义背景（含 WE 窗口）并清理
+     * 旧背景文件，写入配置索引并保存。
+     */
+    @JvmStatic
+    fun applyBuiltInBackground(rawIndex: Int) {
+        AirPlus.background?.dispose()
+        AirPlus.background = null
+        existingBackgroundFile()?.deleteRecursively()
+        ClientConfiguration.customMenuBackgroundImageIndex = backgroundImageIndex(rawIndex)
+        FileManager.saveConfig(valuesConfig)
+    }
+
+    /**
+     * 应用 Wallpaper Engine 背景：
+     * [WallpaperEngine.Mode.FollowDesktop] 自动跟随当前桌面壁纸；[WallpaperEngine.Mode.Specific] 固定使用指定壁纸。
+     * 写入 `userbackground.we` 持久化，并切到 Flux 背景槽位立即生效。
+     */
+    @JvmStatic
+    fun applyWallpaperEngine(mode: WallpaperEngine.Mode, specific: File? = null) {
+        if (!WallpaperEngine.isInstalled()) {
+            LOGGER.warn("[MainMenuStyles] Wallpaper Engine is not installed")
+            return
+        }
+        AirPlus.background?.dispose()
+        existingBackgroundFile()?.deleteRecursively()
+        val target = backgroundFileFor("we")
+        val spec = if (mode == WallpaperEngine.Mode.FollowDesktop) "desktop" else specific?.absolutePath.orEmpty()
+        try {
+            target.writeText(spec, Charsets.UTF_8)
+            AirPlus.background = Background.fromFile(target)
+        } catch (t: Throwable) {
+            LOGGER.error("[MainMenuStyles] Failed to apply Wallpaper Engine background", t)
+            target.delete()
+            AirPlus.background = null
+        }
+        if (AirPlus.background != null) {
+            ClientConfiguration.customMenuBackgroundImageIndex = backgroundImageIndex(0)
+            FileManager.saveConfig(valuesConfig)
+        }
+    }
+
+    /** 当前保存的 Wallpaper Engine 配置："desktop" 或壁纸路径；未使用 WE 背景时返回 null。 */
+    @JvmStatic
+    fun currentWallpaperEngineSpec(): String? {
+        if (!isWallpaperEngineActive()) return null
+        return runCatching {
+            File(FileManager.dir, "userbackground.we").readText(Charsets.UTF_8).trim()
+        }.getOrNull()
     }
 
     /** 移除本地自定义背景，恢复默认内置 blob 着色器。 */

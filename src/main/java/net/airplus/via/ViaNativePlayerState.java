@@ -23,6 +23,8 @@ public final class ViaNativePlayerState implements StorableObject {
     private int lastInput;
     private boolean inputDirty;
     private WeakReference<Object> nativePlayerIdentity;
+    /** A 1.20.x server sent SET_SIMULATION_DISTANCE; a proxy over an older backend never does. */
+    private volatile boolean real120Backend;
 
     private ViaNativePlayerState() { }
 
@@ -66,18 +68,21 @@ public final class ViaNativePlayerState implements StorableObject {
     }
 
     /**
-     * The 1.20.1 movement/packet alignments below are only applied to 1.21.2+ targets: a 1.20.1
-     * client can be a proxy in front of a 1.12.2 backend (e.g. oldgrim-1.12.2), where these
-     * 1.20-only rules desync the server's 1.12.2 prediction and cause rubberbanding.
+     * The 1.20.1 movement/packet alignments apply to 1.21.2+ targets, and to 1.20/1.20.1 targets
+     * only when the backend really runs 1.20.x. A 1.20.1-speaking proxy in front of an older backend
+     * (e.g. WeiCord 1.20.1 -> oldgrim-1.12.2) predicts with the backend's older rules, so applying
+     * them there desyncs the server's prediction and causes rubberbanding. A real 1.20.x server
+     * always sends SET_SIMULATION_DISTANCE right after login; ViaVersion translating an older
+     * server never synthesizes it (see ViaModernWorldProtocol).
      * 1.8 checks before incrementing its reminder counter, whereas modern clients pre-increment.
      */
     public static int reminderTicks(UserConnection connection, int original) {
-        return isModernConnection(connection) ? 19 : original;
+        return uses120Alignments(connection) ? 19 : original;
     }
 
     /** Match the modern position-report threshold without changing simulated motion or coordinates. */
     public static double positionThreshold(UserConnection connection, double original) {
-        return isModernConnection(connection) ? 4.0E-8D : original;
+        return uses120Alignments(connection) ? 4.0E-8D : original;
     }
 
     /**
@@ -85,7 +90,7 @@ public final class ViaNativePlayerState implements StorableObject {
      * jumpMovementFactor is written by EntityPlayer.onLivingUpdate after travel (one tick late).
      */
     public static boolean usesLiveAirSprintFactor(UserConnection connection) {
-        return isModernConnection(connection);
+        return uses120Alignments(connection);
     }
 
     /**
@@ -93,8 +98,23 @@ public final class ViaNativePlayerState implements StorableObject {
      * 26.3 has its own exact terrain/collision path, so this simple rule skips it.
      */
     public static boolean usesModernMinorCollision(UserConnection connection) {
-        return isModernConnection(connection)
+        return uses120Alignments(connection)
                 && !ProtocolVersion.v26_3.equals(connection.getProtocolInfo().serverProtocolVersion());
+    }
+
+    private static boolean uses120Alignments(UserConnection connection) {
+        if (isModernConnection(connection)) return true;
+        if (!isNativeConnectionAtLeast(connection, ProtocolVersion.v1_20)) return false;
+        if (connection.getProtocolInfo().serverProtocolVersion().getVersion()
+                != ProtocolVersion.v1_20.getVersion()) return false;
+        ViaNativePlayerState state = connection.get(ViaNativePlayerState.class);
+        return state != null && state.real120Backend;
+    }
+
+    /** A real 1.20.x server sent SET_SIMULATION_DISTANCE; a proxy over an older backend never does. */
+    public static void markReal120Backend(UserConnection connection) {
+        if (connection == null) return;
+        state(connection).real120Backend = true;
     }
 
     /** Runs on this connection's event loop, before the native tick submits its movement. */

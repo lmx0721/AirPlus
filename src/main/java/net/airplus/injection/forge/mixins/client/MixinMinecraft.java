@@ -11,8 +11,10 @@ import net.airplus.features.module.modules.combat.AutoClicker;
 import net.airplus.features.module.modules.combat.TickBase;
 import net.airplus.features.module.modules.misc.AbortBreaking;
 import net.airplus.features.module.modules.misc.MultiActions;
+import net.airplus.features.module.modules.movement.NoSlow;
 import net.airplus.features.module.modules.render.BetterFPS;
 import net.airplus.features.module.modules.world.FastPlace;
+import net.airplus.features.module.modules.world.scaffolds.ScaffoldSSNG;
 import net.airplus.file.configs.models.ClientConfiguration;
 import net.airplus.injection.implementations.IMinecraft;
 import net.airplus.ui.client.GuiMainMenu;
@@ -143,6 +145,15 @@ public abstract class MixinMinecraft implements IMinecraft {
     private void createDisplay(CallbackInfo callbackInfo) {
         if (ClientConfiguration.INSTANCE.getClientTitle()) {
             Display.setTitle(AirPlus.INSTANCE.getClientTitle());
+        }
+    }
+
+    @Inject(method = "displayGuiScreen", at = @At("HEAD"), cancellable = true)
+    private void onSetScreen(GuiScreen guiScreen, CallbackInfo ci) {
+        SetScreenEvent event = new SetScreenEvent(guiScreen);
+        EventManager.INSTANCE.call(event);
+        if (event.isCancelled()) {
+            ci.cancel();
         }
     }
 
@@ -344,6 +355,13 @@ public abstract class MixinMinecraft implements IMinecraft {
         return SilentHotbar.INSTANCE.getCurrentSlot();
     }
 
+    @Inject(method = "rightClickMouse", at = @At("HEAD"), cancellable = true)
+    private void hookScaffoldSSNGUseItem(CallbackInfo ci) {
+        if (ScaffoldSSNG.INSTANCE.handleEvents() || NoSlow.INSTANCE.isOffhandUseBlocked()) {
+            ci.cancel();
+        }
+    }
+
     @Inject(method = "runTick", at = @At(value = "FIELD", target = "Lnet/minecraft/client/entity/EntityPlayerSP;inventory:Lnet/minecraft/entity/player/InventoryPlayer;"))
     private void injectSilentHotbarManualPressDetection(CallbackInfo ci) {
         SilentHotbar.INSTANCE.setPressedAtSlot(true);
@@ -354,6 +372,6 @@ public abstract class MixinMinecraft implements IMinecraft {
      */
     @ModifyConstant(method = "getLimitFramerate", constant = @Constant(intValue = 30))
     public int getLimitFramerate(int constant) {
-        return 60;
+        return 120;
     }
 }

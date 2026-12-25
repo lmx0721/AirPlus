@@ -1,4 +1,4 @@
-{
+﻿{
     "locale": "zh_TW",
     "contributors": [
         "latiao_1337",
@@ -344,6 +344,8 @@
         "module.safeWalk.description": "防止你在方塊邊緣掉落。",
 
         "module.scaffold.description": "自動在你的腳下放方塊。",
+
+
 
         "module.serverCrasher.description": "允許你使某些伺服器當機。",
 

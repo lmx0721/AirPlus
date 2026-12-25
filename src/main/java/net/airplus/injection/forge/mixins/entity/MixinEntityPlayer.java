@@ -94,6 +94,9 @@ public abstract class MixinEntityPlayer extends MixinEntityLivingBase {
                 Double slowDown = KeepSprint.INSTANCE.beginRiseAttack(hurtTime, this.onGround);
                 return slowDown != null ? slowDown : constant;
             }
+            if (KeepSprint.INSTANCE.isSSNG()) {
+                return KeepSprint.INSTANCE.canKeepSprint() ? 1.0 : constant;
+            }
             return KeepSprint.INSTANCE.getMotionAfterAttack();
         }
         return constant;
@@ -108,6 +111,11 @@ public abstract class MixinEntityPlayer extends MixinEntityLivingBase {
                 // Rise 模式：sprintSlowDown* 为 true（或该次未接管）时执行原版疾跑重置，否则保持疾跑
                 Boolean riseSprint = KeepSprint.INSTANCE.getLastRiseSprint();
                 if (riseSprint == null || riseSprint) {
+                    instance.setSprinting(sprint);
+                }
+            } else if (KeepSprint.INSTANCE.isSSNG()) {
+                // SSNG 模式：带击退附魔时走原版重置（KillAura KeepSprint 开启时仍保持疾跑），否则保持疾跑
+                if (!KeepSprint.INSTANCE.canKeepSprint() && !keepSprint) {
                     instance.setSprinting(sprint);
                 }
             }

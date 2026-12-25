@@ -110,7 +110,7 @@ object LocalSettingsCommand : Command("localsettings", "localsetting", "localcon
                 val comment = if (args.size > commentStart) StringUtils.toCompleteString(args, commentStart) else ""
 
                 val values = option == "all" || option == null || option == "default" || option == "values"
-                val binds = option == "all" || option == "binds"
+                val binds = option == "all" || option == "binds" || option == null || option == "default"
                 val states = option == "all" || option == null || option == "default" || option == "states"
 
                 if (!values && !binds && !states) {

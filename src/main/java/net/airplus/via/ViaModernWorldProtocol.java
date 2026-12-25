@@ -80,9 +80,13 @@ public final class ViaModernWorldProtocol {
         try {
             Protocol1_20To1_19_4 protocol=Via.getManager().getProtocolManager().getProtocol(Protocol1_20To1_19_4.class);
             if(protocol==null)return;
+            PacketMappings mappings=mappings(protocol);
+            // 真 1.20.x 服务端登录后必发 SET_SIMULATION_DISTANCE；ViaVersion 把旧后端翻成 1.20.1 时
+            // 不会补发这个包，用它区分真 1.20.x 后端与 1.20.1 代理+旧后端（见 ViaNativePlayerState）。
+            observe(protocol,mappings,ClientboundPackets1_19_4.SET_SIMULATION_DISTANCE,
+                    ViaModernWorldProtocol::is120Connection,wrapper->ViaNativePlayerState.markReal120Backend(wrapper.user()));
             int[] map=stateMap120();
             if(map==null){ViaClient.LOGGER.error("Missing 1.20 state map; 1.20 keeps ViaBackwards' block stand-ins");return;}
-            PacketMappings mappings=mappings(protocol);
             Predicate<UserConnection> gate=ViaModernWorldProtocol::is120Connection;
             observe(protocol,mappings,ClientboundPackets1_19_4.LEVEL_CHUNK_WITH_LIGHT,gate,wrapper->{
                 EntityTracker tracker=wrapper.user().getEntityTracker(Protocol1_20To1_19_4.class);

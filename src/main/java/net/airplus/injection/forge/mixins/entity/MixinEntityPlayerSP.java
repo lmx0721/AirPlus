@@ -33,6 +33,7 @@ import net.airplus.utils.extensions.PlayerExtensionKt;
 import net.airplus.via.ViaElytraState;
 import net.airplus.via.ViaHooks;
 import net.airplus.via.ViaModernSwimmingState;
+import net.airplus.via.ViaOffhandState;
 import net.minecraft.block.Block;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.audio.PositionedSoundRecord;
@@ -359,6 +360,7 @@ public abstract class MixinEntityPlayerSP extends MixinAbstractClientPlayer {
      */
     @Overwrite
     public void onLivingUpdate() {
+        ViaHooks.recordSlowDown(0.2F, 0.2F);
         EventManager.INSTANCE.call(UpdateEvent.INSTANCE);
 
         if (sprintingTicksLeft > 0) {
@@ -461,11 +463,12 @@ public abstract class MixinEntityPlayerSP extends MixinAbstractClientPlayer {
         final NoSlow noSlow = NoSlow.INSTANCE;
         final KillAura killAura = KillAura.INSTANCE;
 
-        boolean isUsingItem = getHeldItem() != null && (isUsingItem() || (getHeldItem().getItem() instanceof ItemSword && killAura.getBlockStatus()) || NoSlow.INSTANCE.isUNCPBlocking());
+        boolean isUsingItem = (getHeldItem() != null || ViaOffhandState.using((EntityPlayerSP) (Object) this)) && (isUsingItem() || (getHeldItem() != null && getHeldItem().getItem() instanceof ItemSword && killAura.getBlockStatus()) || NoSlow.INSTANCE.isUNCPBlocking());
 
         if (isUsingItem && !isRiding()) {
             final SlowDownEvent slowDownEvent = new SlowDownEvent(0.2F, 0.2F);
             EventManager.INSTANCE.call(slowDownEvent);
+            ViaHooks.recordSlowDown(slowDownEvent.getStrafe(), slowDownEvent.getForward());
             movementInput.moveStrafe *= slowDownEvent.getStrafe();
             movementInput.moveForward *= slowDownEvent.getForward();
             sprintToggleTimer = 0;

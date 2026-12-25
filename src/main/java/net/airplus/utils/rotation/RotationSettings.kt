@@ -15,16 +15,21 @@ import kotlin.math.abs
 
 // TODO: refactor them all
 
-class AlwaysRotationSettings(owner: Module, generalApply: () -> Boolean = { true }) :
-    RotationSettings(owner, generalApply = generalApply) {
+class AlwaysRotationSettings(
+    owner: Configurable,
+    namePrefix: String = "",
+    generalApply: () -> Boolean = { true },
+) :
+    RotationSettings(owner, namePrefix = namePrefix, generalApply = generalApply) {
     override val rotationsValue = super.rotationsValue.apply { excludeWithState(true) }
     override val rotationsActive: Boolean = true
 }
 
 @Suppress("MemberVisibilityCanBePrivate")
 open class RotationSettings(
-    owner: Module,
+    owner: Configurable,
     applyServerSideDefault: Boolean = true,
+    namePrefix: String = "",
     generalApply: () -> Boolean = { true },
 ) : Configurable("RotationSettings") {
 
@@ -57,42 +62,42 @@ open class RotationSettings(
     val aimMode: String
         get() = modeProvider?.invoke() ?: "Legacy"
 
-    open val rotationsValue = boolean("Rotations", true) { aimMode != "Simple" && generalApply() }
-    open val applyServerSideValue = boolean("ApplyServerSide", applyServerSideDefault) { rotationsActive && generalApply() }
+    open val rotationsValue = boolean(namePrefix + "Rotations", true) { aimMode != "Simple" && generalApply() }
+    open val applyServerSideValue = boolean(namePrefix + "ApplyServerSide", applyServerSideDefault) { rotationsActive && generalApply() }
     // 相机视角展示服务端旋转：开启后第一人称相机按服务端（静默）旋转渲染，即角色真实朝向；
     // 关闭时相机保持玩家真实视角（仅发包旋转）。只在 ApplyServerSide 启用时可配置。
-    open val showServerRotationValue = boolean("ShowServerRotation", false) { applyServerSide && generalApply() }
-    open val simulateShortStopValue = boolean("SimulateShortStop", false) { rotationsActive && aimMode != "Simple" && generalApply() }
-    open val rotationDiffBuildUpToStopValue = float("RotationDiffBuildUpToStop", 180f, 50f..720f) { simulateShortStop }
-    open val maxThresholdAttemptsToStopValue = int("MaxThresholdAttemptsToStop", 1, 0..5) { simulateShortStop }
-    open val shortStopDurationValue = intRange("ShortStopDuration", 1..2, 1..5) { simulateShortStop }
-    open val strafeValue = boolean("Strafe", false) { rotationsActive && applyServerSide && generalApply() }
-    open val strictValue = boolean("Strict", false) { strafeValue.isActive() && generalApply() }
-    open val keepRotationValue = boolean("KeepRotation", true) { rotationsActive && applyServerSide && generalApply() }
+    open val showServerRotationValue = boolean(namePrefix + "ShowServerRotation", false) { applyServerSide && generalApply() }
+    open val simulateShortStopValue = boolean(namePrefix + "SimulateShortStop", false) { rotationsActive && aimMode != "Simple" && generalApply() }
+    open val rotationDiffBuildUpToStopValue = float(namePrefix + "RotationDiffBuildUpToStop", 180f, 50f..720f) { simulateShortStop }
+    open val maxThresholdAttemptsToStopValue = int(namePrefix + "MaxThresholdAttemptsToStop", 1, 0..5) { simulateShortStop }
+    open val shortStopDurationValue = intRange(namePrefix + "ShortStopDuration", 1..2, 1..5) { simulateShortStop }
+    open val strafeValue = boolean(namePrefix + "Strafe", false) { rotationsActive && applyServerSide && generalApply() }
+    open val strictValue = boolean(namePrefix + "Strict", false) { strafeValue.isActive() && generalApply() }
+    open val keepRotationValue = boolean(namePrefix + "KeepRotation", true) { rotationsActive && applyServerSide && generalApply() }
 
-    open val resetTicksValue = int("ResetTicks", 1, 1..20) {
+    open val resetTicksValue = int(namePrefix + "ResetTicks", 1, 1..20) {
         rotationsActive && applyServerSide && aimMode != "Simple" && generalApply()
     }
 
-    open val legitimizeValue = boolean("Legitimize", false) { rotationsActive && aimMode != "Simple" && generalApply() }
+    open val legitimizeValue = boolean(namePrefix + "Legitimize", false) { rotationsActive && aimMode != "Simple" && generalApply() }
 
     // 转头速度设置仅 Legacy 模式可见：Template / Neural 由 AI 引擎自行规划步长，
     // Simple 用固定 RotationSpeed，Noise3 由 C40N 规划器自行决定每 tick 位移。
     open val horizontalAngleChangeValue =
-        floatRange("HorizontalAngleChange", 180f..180f, 1f..180f) { rotationsActive && aimMode == "Legacy" && generalApply() }
+        floatRange(namePrefix + "HorizontalAngleChange", 180f..180f, 1f..180f) { rotationsActive && aimMode == "Legacy" && generalApply() }
     open val verticalAngleChangeValue =
-        floatRange("VerticalAngleChange", 180f..180f, 1f..180f) { rotationsActive && aimMode == "Legacy" && generalApply() }
+        floatRange(namePrefix + "VerticalAngleChange", 180f..180f, 1f..180f) { rotationsActive && aimMode == "Legacy" && generalApply() }
 
-    open val angleResetDifferenceValue = float("AngleResetDifference", 5f.withGCD(), 0.0f..180f) {
+    open val angleResetDifferenceValue = float(namePrefix + "AngleResetDifference", 5f.withGCD(), 0.0f..180f) {
         rotationsActive && applyServerSide && aimMode != "Simple" && generalApply()
     }
 
     open val minRotationDifferenceValue = float(
-        "MinRotationDifference", 2f, 0f..4f
+        namePrefix + "MinRotationDifference", 2f, 0f..4f
     ) { rotationsActive && aimMode != "Simple" && generalApply() }
 
     open val minRotationDifferenceResetTimingValue = choices(
-        "MinRotationDifferenceResetTiming", arrayOf("OnStart", "OnSlowDown", "Always"), "OnStart"
+        namePrefix + "MinRotationDifferenceResetTiming", arrayOf("OnStart", "OnSlowDown", "Always"), "OnStart"
     ) { rotationsActive && aimMode != "Simple" && generalApply() }
 
     // Variables for easier access
@@ -121,6 +126,9 @@ open class RotationSettings(
     var prioritizeRequest = false
     var immediate = false
     var instant = false
+
+    /** Applies the target rotation directly without speed limiting, jitter or fixed sensitivity. */
+    var exact = false
 
     var rotDiffBuildUp = 0f
     var maxThresholdReachAttempts = 0
@@ -173,7 +181,7 @@ open class RotationSettings(
 }
 
 class RotationSettingsWithRotationModes(
-    owner: Module, listValue: ListValue, generalApply: () -> Boolean = { true },
+    owner: Configurable, listValue: ListValue, generalApply: () -> Boolean = { true },
 ) : RotationSettings(owner, generalApply = generalApply) {
 
     override val rotationsValue = super.rotationsValue.apply { excludeWithState() }

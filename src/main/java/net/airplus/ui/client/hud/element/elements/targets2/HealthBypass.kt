@@ -14,6 +14,10 @@ import net.airplus.event.WorldEvent
 import net.airplus.event.handler
 import net.airplus.features.module.modules.misc.AntiBot
 import net.airplus.utils.client.MinecraftInstance
+import net.airplus.via.ViaModernItemModels
+import net.airplus.viaversion.vialoadingbase.ViaLoadingBase
+import net.airplus.viaversion.viamcp.ViaMCP
+import com.viaversion.viaversion.api.protocol.version.ProtocolVersion
 import net.airplus.ui.client.hud.element.elements.Target2
 import net.minecraft.enchantment.Enchantment
 import net.minecraft.enchantment.EnchantmentHelper
@@ -75,7 +79,18 @@ object HealthBypass : Listenable, MinecraftInstance {
         var raw = me.getEntityAttribute(SharedMonsterAttributes.attackDamage).getAttributeValue().toFloat()
         val held = me.heldItem
         if (held?.item != null) {
-            raw += EnchantmentHelper.getModifierForCreature(held, target.getCreatureAttribute())
+            val via19 = ViaMCP.isReady() &&
+                ViaLoadingBase.getInstance().targetVersion.isNewerThanOrEqualTo(ProtocolVersion.v1_9)
+            val modernBase = if (via19) ViaModernItemModels.modernBaseAttackDamage(held) else -1F
+            if (modernBase >= 0F) {
+                val legacyItem = held.attributeModifiers["generic.attackDamage"].sumOf { it.amount }.toFloat()
+                val sharpness = EnchantmentHelper.getEnchantmentLevel(Enchantment.sharpness.effectId, held)
+                val modernSharp = if (sharpness > 0) 0.5F * sharpness + 0.5F else 0F
+                val legacySharp = 1.25F * sharpness
+                raw += (modernBase - legacyItem) + (modernSharp - legacySharp)
+            } else {
+                raw += EnchantmentHelper.getModifierForCreature(held, target.getCreatureAttribute())
+            }
         }
         val crit = !me.onGround && me.motionY < 0 && !me.isOnLadder && !me.isInWater &&
             !me.isPotionActive(Potion.blindness) && me.ridingEntity == null && me.fallDistance > 0F

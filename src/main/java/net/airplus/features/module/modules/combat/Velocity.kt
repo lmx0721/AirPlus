@@ -57,7 +57,7 @@ object Velocity : Module("Velocity", Category.COMBAT) {
             "Reverse", "SmoothReverse", "Jump", "Glitch", "Legit",
             "GhostBlock", "Vulcan", "S32Packet", "MatrixReduce",
             "IntaveReduce", "Delay", "GrimC03", "Hypixel", "HypixelAir",
-            "Click", "BlocksMC", "OldGrim", "Rise"
+            "Click", "BlocksMC", "OldGrim", "Rise", "SSNG"
         ), "Simple"
     )
 
@@ -174,8 +174,24 @@ object Velocity : Module("Velocity", Category.COMBAT) {
     val riseGrimLevel by float("Rise-GrimLevel", 0.001f, 0.001f..0.1f) { mode == "Rise" && riseMode == "Test" && riseTestType == "Grim Full" }
     val riseLogging by boolean("Rise-Logging", true) { mode == "Rise" && riseMode == "Test" }
 
-    // 触发 VelocityRise 对象初始化（注册事件监听）
+    // SSNG（Ported from SouthsideNextGen Velocity）
+    val ssngDebug by boolean("SSNG-Debug", false) { mode == "SSNG" }
+    val ssngDebugHud by boolean("SSNG-DebugHud", false) { mode == "SSNG" }
+    val ssngFireballCooldown by boolean("SSNG-FireballCooldown", true) { mode == "SSNG" }
+    val ssngModernCombat by boolean("SSNG-ModernCombat", false) { mode == "SSNG" }
+    val ssngTestMode by boolean("SSNG-TestMode", true) { mode == "SSNG" }
+    val ssngDelayTillGround by boolean("SSNG-DelayTillGround", false) { mode == "SSNG" }
+    val ssngTargetMotion by float("SSNG-TargetMotion", 0.15f, 0.05f..0.5f) { mode == "SSNG" }
+    val ssngMultiTargetFix by boolean("SSNG-MultiTarget", true) { mode == "SSNG" }
+    val ssngReleaseDistance by float("SSNG-ReleaseDistance", 1.6f, 0.1f..3.0f) { mode == "SSNG" }
+    val ssngRotationOptions = RotationSettings(this) { mode == "SSNG" }.apply {
+        strafeValue.changeValue(true)
+        exact = true
+    }
+
+    // 触发 VelocityRise / VelocitySSNG 对象初始化（注册事件监听）
     private val velocityRiseListener = VelocityRise
+    private val velocitySSNGListener = VelocitySSNG
 
     /**
      * VALUES
@@ -228,6 +244,7 @@ object Velocity : Module("Velocity", Category.COMBAT) {
 
     override fun onEnable() {
         VelocityRise.onEnabled()
+        VelocitySSNG.onEnabled()
     }
 
     override fun onDisable() {
@@ -236,6 +253,7 @@ object Velocity : Module("Velocity", Category.COMBAT) {
         timerTicks = 0
         reset()
         VelocityRise.onDisabled()
+        VelocitySSNG.onDisabled()
     }
 
     val onUpdate = handler<UpdateEvent> {

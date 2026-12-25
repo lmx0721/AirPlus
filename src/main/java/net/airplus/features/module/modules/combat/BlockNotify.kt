@@ -13,6 +13,10 @@ import net.airplus.features.module.Category
 import net.airplus.features.module.Module
 import net.airplus.features.module.modules.misc.AntiBot
 import net.airplus.utils.client.chat
+import net.airplus.via.ViaModernItemModels
+import net.airplus.viaversion.vialoadingbase.ViaLoadingBase
+import net.airplus.viaversion.viamcp.ViaMCP
+import com.viaversion.viaversion.api.protocol.version.ProtocolVersion
 import net.minecraft.entity.SharedMonsterAttributes
 import net.minecraft.entity.player.EntityPlayer
 import net.minecraft.entity.projectile.EntityArrow
@@ -160,9 +164,19 @@ object BlockNotify : Module("BlockNotify", Category.COMBAT) {
 
         val held = attacker.heldItem
         if (held?.item != null) {
-            // 1.8.9 锋利 = level × 1.25（EnchantmentDamage.calcDamageByCreature）；
-            // Via 到 1.9+ 服务器时武器/附魔伤害可能被翻译层改动，此处按 1.8.9 公式尽力估算
-            raw += EnchantmentHelper.getModifierForCreature(held, attacker.getCreatureAttribute())
+            // 1.8.9 锋利 = level × 1.25；Via 到 1.9+ 时改用 1.9+ 武器基础伤害与锋利公式
+            val via19 = ViaMCP.isReady() &&
+                ViaLoadingBase.getInstance().targetVersion.isNewerThanOrEqualTo(ProtocolVersion.v1_9)
+            val modernBase = if (via19) ViaModernItemModels.modernBaseAttackDamage(held) else -1F
+            if (modernBase >= 0F) {
+                val legacyItem = held.attributeModifiers["generic.attackDamage"].sumOf { it.amount }.toFloat()
+                val sharpness = EnchantmentHelper.getEnchantmentLevel(Enchantment.sharpness.effectId, held)
+                val modernSharp = if (sharpness > 0) 0.5F * sharpness + 0.5F else 0F
+                val legacySharp = 1.25F * sharpness
+                raw += (modernBase - legacyItem) + (modernSharp - legacySharp)
+            } else {
+                raw += EnchantmentHelper.getModifierForCreature(held, attacker.getCreatureAttribute())
+            }
         }
 
         // 暴击条件（vanilla attackTargetEntityWithCurrentItem）

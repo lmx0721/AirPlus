@@ -16,6 +16,7 @@ import net.airplus.utils.render.RenderUtils
 import net.airplus.utils.timing.MSTimer
 import net.airplus.utils.timing.WaitTickUtils
 import net.airplus.via.ViaOffhandBridge
+import net.airplus.via.ViaOffhandInventory
 import net.airplus.via.ViaOffhandState
 import net.minecraft.block.BlockBush
 import net.minecraft.init.Blocks
@@ -148,7 +149,17 @@ object InventoryUtils : MinecraftInstance, Listenable {
 
     // Converts container slot to hotbar slot id, else returns null
     fun Int.toHotbarIndex(stacksSize: Int): Int? {
-        val parsed = this - stacksSize + 9
+        val player = mc.thePlayer
+        val hasOffhandSlot = player != null && player.openContainer?.windowId == 0 &&
+            ViaOffhandInventory.attached(player)
+        if (hasOffhandSlot && this == ViaOffhandInventory.SLOT) return null
+
+        val effectiveSize = if (hasOffhandSlot && stacksSize > ViaOffhandInventory.SLOT) {
+            stacksSize - 1
+        } else {
+            stacksSize
+        }
+        val parsed = this - effectiveSize + 9
 
         return if (parsed in 0..8) parsed else null
     }

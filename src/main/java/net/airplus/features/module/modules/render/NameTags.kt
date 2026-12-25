@@ -21,6 +21,7 @@ import net.airplus.ui.font.drawCenteredString
 import net.airplus.utils.attack.EntityUtils.getHealth
 import net.airplus.utils.attack.EntityUtils.isLookingOnEntities
 import net.airplus.utils.attack.EntityUtils.isSelected
+import net.airplus.utils.GlowUtils
 import net.airplus.utils.client.EntityLookup
 import net.airplus.utils.extensions.*
 import net.airplus.utils.misc.HYTUtils
@@ -95,11 +96,11 @@ import kotlin.math.roundToInt
 object NameTags : Module("NameTags", Category.RENDER) {
 
     // ================= 样式选择（置于最上方） =================
-    private val mode by choices("Mode", arrayOf("Legacy", "Xinxin", "Opai", "Moon", "Apple", "Raven"), "Legacy")
+    private val mode by choices("Mode", arrayOf("Legacy", "Xinxin", "Opai", "Moon", "Apple", "Raven", "SSNG"), "Legacy")
 
     /** 供 MixinRendererLivingEntity 使用：模块开启时取消原版玩家名牌（所有样式均自绘），关闭时恢复原版行为。 */
     val cancelVanillaName: Boolean
-        get() = handleEvents()
+        get() = handleEvents() && (mode != "SSNG" || ssngHideVanilla)
 
     // ================= Legacy 样式设置（名称保持向后兼容） =================
     private val renderSelf by boolean("RenderSelf", false) { mode == "Legacy" }
@@ -213,6 +214,16 @@ object NameTags : Module("NameTags", Category.RENDER) {
     private val ravenRenderSelf by boolean("RavenRenderSelf", false) { mode == "Raven" }
     private val ravenShowInvis by boolean("RavenShowInvis", false) { mode == "Raven" }
     private val ravenDistance by float("RavenDistance", 64F, 8F..256F, "m") { mode == "Raven" }
+
+    // ================= SSNG 样式设置（SouthsideNextGen NameTag 迁移） =================
+    private val ssngStyle by choices("SSNGStyle", arrayOf("Classic", "Summer", "Retro", "Simple"), "Classic") { mode == "SSNG" }
+    private val ssngCustomScale by boolean("SSNGCustomScale", false) { mode == "SSNG" }
+    private val ssngDistanceScale by boolean("SSNGDistanceScale", false) { mode == "SSNG" && !ssngCustomScale }
+    private val ssngShowGodItem by boolean("SSNGShowGodItem", true) { mode == "SSNG" }
+    private val ssngHideVanilla by boolean("SSNGHideVanilla", true) { mode == "SSNG" }
+    private val ssngHideMe by boolean("SSNGHideMe", true) { mode == "SSNG" }
+    private val ssngGlow by boolean("SSNGGlow", false) { mode == "SSNG" }
+    private val ssngScale by float("SSNGScale", 1.0F, 0.1F..10F) { mode == "SSNG" && ssngCustomScale && !ssngDistanceScale }
 
     // ==================================================================
     // Legacy：经典 3D 公告栏名牌
@@ -1969,5 +1980,262 @@ object NameTags : Module("NameTags", Category.RENDER) {
         ping < 120 -> Color(95, 211, 95).rgb
         ping < 250 -> Color(232, 197, 71).rgb
         else -> Color(224, 91, 91).rgb
+    }
+
+    // ==================================================================
+    // SSNG 样式：SouthsideNextGen NameTag 迁移（Classic / Summer / Retro / Simple）
+    // ==================================================================
+
+    private val ssngEntityPosMap = HashMap<EntityLivingBase, FloatArray>()
+
+    private val ssngProject = handler<Render3DEvent> {
+        if (mode != "SSNG") return@handler
+        ssngEntityPosMap.clear()
+        val world = mc.theWorld ?: return@handler
+        val sr = ScaledResolution(mc)
+        val renderPos = mc.renderManager.renderPos
+
+        for (entity in world.loadedEntityList) {
+            if (entity !is EntityLivingBase || !ssngShows(entity)) continue
+            val (ix, iy, iz) = entity.interpolatedPosition(entity.lastTickPos) - renderPos
+            val halfWidth = (entity.width + 0.2) / 2.0
+            val boxHeight = entity.height + (if (entity.isSneaking) -0.3 else 0.2) + 0.05
+            val bb = AxisAlignedBB(
+                ix - halfWidth, iy, iz - halfWidth,
+                ix + halfWidth, iy + boxHeight, iz + halfWidth
+            )
+
+            var any = false
+            var minXf = Float.MAX_VALUE
+            var minYf = Float.MAX_VALUE
+            var maxXf = -Float.MAX_VALUE
+            var maxYf = -Float.MAX_VALUE
+            for (corner in appleCorners(bb)) {
+                val point = ESPUtil.projectOn2D(
+                    corner[0].toFloat(), corner[1].toFloat(), corner[2].toFloat(), sr.scaleFactor
+                ) ?: continue
+                if (point.z < 0F || point.z >= 1F) continue
+                any = true
+                minXf = minOf(minXf, point.x)
+                minYf = minOf(minYf, point.y)
+                maxXf = maxOf(maxXf, point.x)
+                maxYf = maxOf(maxYf, point.y)
+            }
+            if (!any) continue
+            if (maxXf < -80F || minXf > sr.scaledWidth + 80F || maxYf < -80F || minYf > sr.scaledHeight + 80F) continue
+            ssngEntityPosMap[entity] = floatArrayOf((minXf + maxXf) / 2F, minYf - 2F)
+        }
+    }
+
+    private val ssngRender2D = handler<Render2DEvent> { event ->
+        if (mode != "SSNG" || ssngEntityPosMap.isEmpty()) return@handler
+        val self = mc.thePlayer
+        val entries = ssngEntityPosMap.entries.sortedByDescending {
+            self?.getDistanceSqToEntity(it.key) ?: 0.0
+        }
+        for (entry in entries) {
+            ssngDrawTag(entry.key, entry.value[0], entry.value[1], event.partialTicks)
+        }
+        color(1F, 1F, 1F, 1F)
+        enableTexture2D()
+    }
+
+    private fun ssngShows(entity: EntityLivingBase): Boolean {
+        val self = mc.thePlayer ?: return false
+        if (entity.isDead || !entity.isEntityAlive) return false
+        if (entity === self) {
+            if (ssngHideMe || mc.gameSettings.thirdPersonView == 0) return false
+        } else if (!isSelected(entity, false)) {
+            return false
+        }
+        return true
+    }
+
+    private fun ssngBuildName(entity: EntityLivingBase): String {
+        var name = if (entity is EntityPlayer) entity.name else (entity.displayName?.unformattedText ?: entity.name)
+        val held = entity.heldItem
+        if (ssngShowGodItem) {
+            if (HYTUtils.isGodAxe(held)) {
+                name = "§6[GodAxe] §r$name"
+            }
+            if (held != null && held.item == Items.golden_apple && held.hasEffect()) {
+                name = "§d[GApple] §r$name"
+            }
+        }
+        if (entity is EntityPlayer) {
+            if (Teams.handleEvents() && Teams.isInYourTeam(entity)) {
+                name = "§a[Team] §r$name"
+            }
+            if (friendsConfig.isFriend(entity.name)) {
+                name = "§a[Friend] §r$name"
+            }
+        }
+        if (isBot(entity)) {
+            name = "§c[Bot] §r$name"
+        }
+        return name
+    }
+
+    private fun ssngDistance(entity: EntityLivingBase, partialTicks: Float): Double {
+        val rm = mc.renderManager
+        val x = entity.lastTickPosX + (entity.posX - entity.lastTickPosX) * partialTicks
+        val y = entity.lastTickPosY + (entity.posY - entity.lastTickPosY) * partialTicks
+        val z = entity.lastTickPosZ + (entity.posZ - entity.lastTickPosZ) * partialTicks
+        val dx = x - rm.viewerPosX
+        val dy = y - rm.viewerPosY
+        val dz = z - rm.viewerPosZ
+        return Math.sqrt(dx * dx + dy * dy + dz * dz)
+    }
+
+    private fun ssngDrawTag(entity: EntityLivingBase, posX: Float, posY: Float, partialTicks: Float) {
+        val name = ssngBuildName(entity)
+        val dist = ssngDistance(entity, partialTicks)
+        val scaleFactor = when {
+            ssngCustomScale -> ssngScale
+            ssngDistanceScale -> (1.0 - dist * 0.01).coerceIn(0.5, 2.147483647E9).toFloat()
+            else -> 1F
+        }
+
+        pushMatrix()
+        translate(posX, posY, 0F)
+        scale(scaleFactor, scaleFactor, 1F)
+        when (ssngStyle) {
+            "Summer" -> ssngDrawSummer(entity, name, dist)
+            "Retro" -> ssngDrawRetro(entity, name)
+            "Simple" -> ssngDrawSimple(entity, name, dist)
+            else -> ssngDrawClassic(entity, name)
+        }
+        popMatrix()
+        color(1F, 1F, 1F, 1F)
+    }
+
+    private fun ssngDrawClassic(entity: EntityLivingBase, name: String) {
+        val extraWidth = 197.5F
+        val nameFont = Fonts.fontSemibold35
+        val healthFont = Fonts.fontRegular30
+        val h1 = healthFont.fontHeight.toFloat()
+        val right = extraWidth / 2F
+        val left = -right
+        val top = -62.5F
+        val bottom = -10F
+        val alpha = 191
+        val rad = 7.5F
+        val rate = (entity.health / entity.maxHealth.coerceAtLeast(1F)).coerceIn(0F, 1F)
+        if (ssngGlow) {
+            GlowUtils.drawGlow(left, top, right - left, bottom - top, 10, Color(34, 35, 38, alpha))
+        }
+        RoundedUtil.drawRound(left, top, right - left, bottom - top, rad, Color(34, 35, 38, alpha))
+        val barWidth = (right - left) * rate
+        if (barWidth > 0.1F) {
+            val corners = if (rate >= 0.999F) RenderUtils.RoundedCorners.BOTTOM_ONLY else RenderUtils.RoundedCorners.BOTTOM_LEFT_ONLY
+            RenderUtils.drawRoundedRect(
+                left, bottom - 4F, left + barWidth, bottom,
+                Color.WHITE.rgb, rad, corners
+            )
+        }
+        val yy = (52.5F - 30F) / 2F + h1 / 2F
+        val fontColor = Color.WHITE.rgb
+        nameFont.drawString(name, left + 9F, top + yy, fontColor)
+        healthFont.drawString(
+            String.format("Health: %.1f / %.1f", entity.health, entity.maxHealth),
+            left + 9F, top + yy + h1 + 4.5F, fontColor
+        )
+    }
+
+    private fun ssngDrawSummer(entity: EntityLivingBase, name: String, dist: Double) {
+        val hpText = " ${entity.health.toInt()}HP"
+        val distText = " ${String.format("%.1f", dist)}m"
+        val font = Fonts.fontSemibold35
+        val fontHeight = font.fontHeight.toFloat()
+        val nameWidth = font.getStringWidth(name).toFloat()
+        val hpWidth = font.getStringWidth(hpText).toFloat()
+        val distWidth = font.getStringWidth(distText).toFloat()
+        val totalWidth = nameWidth + hpWidth + distWidth
+        val padding = 10F
+        val bgWidth = totalWidth + padding * 2F
+        val bgHeight = fontHeight + padding * 2F
+        val left = -bgWidth / 2F
+        val top = -bgHeight / 2F
+        val bgAlpha = 76
+        val rad = 7.5F
+        if (ssngGlow) {
+            GlowUtils.drawGlow(left, top, bgWidth, bgHeight, 10, Color(0, 0, 0, bgAlpha))
+        }
+        RoundedUtil.drawRound(left, top, bgWidth, bgHeight, rad, Color(0, 0, 0, bgAlpha))
+        val textY = top + padding
+        var textX = left + padding
+        font.drawString(name, textX, textY, Color.WHITE.rgb)
+        textX += nameWidth
+        font.drawString(hpText, textX, textY, Color.WHITE.rgb)
+        textX += hpWidth
+        font.drawString(distText, textX, textY, Color(128, 128, 128).rgb)
+    }
+
+    private fun ssngDrawRetro(entity: EntityLivingBase, name: String) {
+        val nameFont = Fonts.fontSemibold40
+        val healthFont = Fonts.fontRegular35
+        val healthText = String.format("Health: %.1f / %.1f", entity.health, entity.maxHealth)
+        val extraWidth = maxOf(nameFont.getStringWidth(name), healthFont.getStringWidth(healthText)).toFloat() + 18F
+        val h1 = healthFont.fontHeight.toFloat()
+        val right = extraWidth / 2F
+        val left = -right
+        val top = -62.5F
+        val bottom = -10F
+        val alpha = 191
+        val rad = 7.5F
+        val rate = (entity.health / entity.maxHealth.coerceAtLeast(1F)).coerceIn(0F, 1F)
+        if (ssngGlow) {
+            GlowUtils.drawGlow(left, top, right - left, bottom - top, 10, Color(34, 35, 38, alpha))
+        }
+        RoundedUtil.drawRound(left, top, right - left, bottom - top, rad, Color(34, 35, 38, alpha))
+        val yy = (60F - 30F) / 2F + h1 / 2F
+        val white = Color.WHITE.rgb
+        val black = Color.BLACK.rgb
+        nameFont.drawString(name, left + 9F, top + yy, white)
+        healthFont.drawString(healthText, left + 9F, top + yy + h1 + 4.5F, white)
+        val overlayWidth = (right - left) * rate
+        if (overlayWidth > 0.1F) {
+            val corners = if (rate >= 0.999F) RenderUtils.RoundedCorners.ALL else RenderUtils.RoundedCorners.LEFT_ONLY
+            RenderUtils.withClipping(
+                {
+                    RenderUtils.drawRoundedRect(
+                        left, top, left + overlayWidth, bottom,
+                        Color(255, 255, 255, 127).rgb, rad, corners
+                    )
+                },
+                {
+                    nameFont.drawString(name, left + 9F, top + yy, black)
+                    healthFont.drawString(healthText, left + 9F, top + yy + h1 + 4.5F, black)
+                }
+            )
+        }
+    }
+
+    private fun ssngDrawSimple(entity: EntityLivingBase, name: String, dist: Double) {
+        val hpText = " ${entity.health.toInt()}HP"
+        val distText = " ${String.format("%.1f", dist)}m"
+        val font = Fonts.fontSemibold35
+        val fontHeight = font.fontHeight.toFloat()
+        val nameWidth = font.getStringWidth(name).toFloat()
+        val hpWidth = font.getStringWidth(hpText).toFloat()
+        val distWidth = font.getStringWidth(distText).toFloat()
+        val totalWidth = nameWidth + hpWidth + distWidth
+        val padding = 10F
+        val bgWidth = totalWidth + padding * 2F
+        val bgHeight = fontHeight + padding * 2F
+        val left = -bgWidth / 2F
+        val top = -bgHeight / 2F
+        RenderUtils.drawRect(left, top, left + bgWidth, top + bgHeight, Color(0, 0, 0, 180).rgb)
+        val textY = top + padding
+        var textX = left + padding
+        font.drawString(name, textX, textY, Color.WHITE.rgb)
+        textX += nameWidth
+        font.drawString(hpText, textX, textY, Color.WHITE.rgb)
+        textX += hpWidth
+        font.drawString(distText, textX, textY, Color(180, 180, 180).rgb)
+        val rate = (entity.health / entity.maxHealth.coerceAtLeast(1F)).coerceIn(0F, 1F)
+        val barH = 2F
+        RenderUtils.drawRect(left, top + bgHeight, left + bgWidth, top + bgHeight + barH, Color(255, 255, 255, 30).rgb)
+        RenderUtils.drawRect(left, top + bgHeight, left + bgWidth * rate, top + bgHeight + barH, Color(255, 255, 255, 220).rgb)
     }
 }

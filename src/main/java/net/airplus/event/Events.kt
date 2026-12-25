@@ -11,6 +11,7 @@ import net.minecraft.block.Block
 import net.minecraft.client.gui.GuiScreen
 import net.minecraft.client.multiplayer.WorldClient
 import net.minecraft.entity.Entity
+import net.minecraft.item.ItemStack
 import net.minecraft.network.Packet
 import net.minecraft.util.*
 
@@ -163,6 +164,11 @@ class Render3DEvent(val partialTicks: Float) : Event()
 class ScreenEvent(val guiScreen: GuiScreen?) : Event()
 
 /**
+ * Called before Minecraft changes the current screen; cancelling prevents the change.
+ */
+class SetScreenEvent(val screen: GuiScreen?) : CancellableEvent()
+
+/**
  * Called when the session changes
  */
 object SessionUpdateEvent : Event()
@@ -234,6 +240,16 @@ class ClickWindowEvent(val windowId: Int, val slotId: Int, val mouseButtonClicke
  */
 object StartupEvent : Event()
 
+/**
+ * Called when the field of view is calculated.
+ */
+class UpdateFoVEvent(var fov: Float) : Event()
+
+/**
+ * Called when the main hand item to render is retrieved.
+ */
+class UpdateHeldItemEvent(var item: ItemStack?) : Event()
+
 internal val ALL_EVENT_CLASSES = arrayOf(
     PlayerTickEvent::class.java,
     StepConfirmEvent::class.java,
@@ -265,11 +281,14 @@ internal val ALL_EVENT_CLASSES = arrayOf(
     RotationUpdateEvent::class.java,
     StrafeEvent::class.java,
     ScreenEvent::class.java,
+    SetScreenEvent::class.java,
     AttackEvent::class.java,
     BlockPushEvent::class.java,
     Render3DEvent::class.java,
     MotionEvent::class.java,
     WorldEvent::class.java,
     EntityKilledEvent::class.java,
-    DelayedPacketProcessEvent::class.java
+    DelayedPacketProcessEvent::class.java,
+    UpdateFoVEvent::class.java,
+    UpdateHeldItemEvent::class.java
 )

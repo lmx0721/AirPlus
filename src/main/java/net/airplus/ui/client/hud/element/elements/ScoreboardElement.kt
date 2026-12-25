@@ -56,7 +56,7 @@ class ScoreboardElement(
     private val titleRectExtraHeight by int("TitleRectExtraHeight", 5, 0..20) { drawRectOnTitle }
     private val rectHeightPadding by int("TitleRectHeightPadding", 0, 0..10) { drawRectOnTitle }
 
-    private val serverIp by choices("ServerIP", arrayOf("Normal", "None", "Client", "Website"), "Normal")
+    private val serverIp by choices("ServerIP", arrayOf("Normal", "None", "Client", "Website", "布吉岛", "花雨庭", "Hypixel"), "Normal")
     private val number by boolean("Number", false)
     private val shadow by boolean("Shadow", false)
     private val font by font("Font", Fonts.fontSemibold35)
@@ -182,6 +182,9 @@ class ScoreboardElement(
                                         "none" -> ""
                                         "client" -> "$colorCode$CLIENT_NAME"
                                         "website" -> "$colorCode$CLIENT_WEBSITE"
+                                        "布吉岛" -> "§5§l布 吉 岛"
+                                        "花雨庭" -> "§e✿花雨庭✿"
+                                        "hypixel" -> "§ewww.hypixel.net"
                                         else -> return null
                                     }
                                 }
@@ -229,6 +232,9 @@ class ScoreboardElement(
                                         "none" -> ""
                                         "client" -> "$colorCode$CLIENT_NAME"
                                         "website" -> "$colorCode$CLIENT_WEBSITE"
+                                        "布吉岛" -> "§5§l布 吉 岛"
+                                        "花雨庭" -> "§e✿花雨庭✿"
+                                        "hypixel" -> "§ewww.hypixel.net"
                                         else -> return null
                                     }
                                 } else title

@@ -58,15 +58,39 @@ import kotlin.math.*
 object Scaffold : Module("Scaffold", Category.WORLD, Keyboard.KEY_I) {
 
     /**
-     * TOWER MODES & SETTINGS
+     * SCAFFOLD STYLE / TOWER MODES & SETTINGS
      */
 
     // -->
+
+    private val scaffoldStyleValue = choices("ScaffoldStyle", arrayOf("Legacy", "SSNG"), "Legacy").onChange { old, new ->
+        if (state && old != new) {
+            resetMarkState()
+            if (old == "SSNG") {
+                ScaffoldSSNG.onDisable()
+                enableLegacy()
+            } else {
+                disableLegacy()
+                ScaffoldSSNG.onEnable()
+            }
+        }
+        new
+    }
+
+    val scaffoldStyle: String
+        get() = scaffoldStyleValue.get()
+
+    private val isLegacyStyle: Boolean
+        get() = scaffoldStyle != "SSNG"
 
     private val towerMode by Tower.towerModeValues
 
     init {
         addValues(Tower.values)
+        addValues(ScaffoldSSNG.values)
+        ScaffoldSSNG.values.forEach { value ->
+            value.setSupport { old -> old && scaffoldStyle == "SSNG" }
+        }
     }
 
     // <--
@@ -229,7 +253,7 @@ object Scaffold : Module("Scaffold", Category.WORLD, Keyboard.KEY_I) {
 
     // Visuals
     private val mark by boolean("Mark", false).subjective()
-    private val markStyle by choices("MarkStyle", arrayOf("Box", "CornerFrame", "RingPulse", "Onyx"), "Box") { mark }
+    private val markStyle by choices("MarkStyle", arrayOf("Box", "CornerFrame", "RingPulse", "Onyx", "SSNG"), "Box") { mark }
     private val markColor = color("MarkColor", Color(68, 117, 255, 100)) { mark }
     private val markAnimDuration by int("MarkAnimDuration", 250, 0..1000) { mark && markStyle != "Onyx" }
 
@@ -240,6 +264,20 @@ object Scaffold : Module("Scaffold", Category.WORLD, Keyboard.KEY_I) {
     private val onyxMove by float("OnyxMove", 110F, 0F..600F, "ms") { mark && markStyle == "Onyx" }
     private val onyxPadding by float("OnyxPadding", 0.6F, 0F..5F, "%") { mark && markStyle == "Onyx" }
     private val trackCPS by boolean("TrackCPS", false).subjective()
+
+    init {
+        // Legacy 专属选项在 SSNG 模式下隐藏；Mark 与样式设置由两种模式共用
+        val ssngValues = ScaffoldSSNG.values.toSet()
+        val sharedMarkNames = setOf(
+            "ScaffoldStyle", "Sprint", "Mark", "MarkStyle", "MarkColor", "MarkAnimDuration",
+            "OnyxAppearance", "OnyxAppear", "OnyxFade", "OnyxMove", "OnyxPadding"
+        )
+        values.forEach { value ->
+            if (value !in ssngValues && value.name !in sharedMarkNames) {
+                value.setSupport { old -> old && isLegacyStyle }
+            }
+        }
+    }
 
     // Target placement
     var placeRotation: PlaceRotation? = null
@@ -424,6 +462,14 @@ object Scaffold : Module("Scaffold", Category.WORLD, Keyboard.KEY_I) {
 
     // Enabling module
     override fun onEnable() {
+        if (scaffoldStyle == "SSNG") {
+            ScaffoldSSNG.onEnable()
+            return
+        }
+        enableLegacy()
+    }
+
+    private fun enableLegacy() {
         val player = mc.thePlayer ?: return
 
         launchY = player.posY.roundToInt()
@@ -442,6 +488,8 @@ object Scaffold : Module("Scaffold", Category.WORLD, Keyboard.KEY_I) {
 
     // Events
     val onUpdate = loopSequence {
+        if (!isLegacyStyle) return@loopSequence
+
         val player = mc.thePlayer ?: return@loopSequence
 
         if (mc.playerController.currentGameType == WorldSettings.GameType.SPECTATOR) return@loopSequence
@@ -583,6 +631,8 @@ object Scaffold : Module("Scaffold", Category.WORLD, Keyboard.KEY_I) {
     }
 
     val onStrafe = handler<StrafeEvent> {
+        if (!isLegacyStyle) return@handler
+
         val player = mc.thePlayer ?: return@handler
 
         // Jumping needs to be done here, so it doesn't get detected by movement-sensitive anti-cheats.
@@ -610,10 +660,12 @@ object Scaffold : Module("Scaffold", Category.WORLD, Keyboard.KEY_I) {
     // 平滑状态在真实旋转落地之后推进：RotationUtils 的 update() 挂在该事件的 -1 优先级，
     // 这里用 -2 保证读到的是本 tick 已经应用过的真实旋转。
     private val onSmoothRenderUpdate = handler<RotationUpdateEvent>(priority = -2) {
+        if (!isLegacyStyle) return@handler
         updateSmoothRender()
     }
 
     val onRotationUpdate = handler<RotationUpdateEvent> {
+        if (!isLegacyStyle) return@handler
         // OnTick：本 tick 的放置旋转已随 C08/飞行包发出，立刻还原真实旋转（等价 LiquidBounce 的还原包）
         if (onTickRotationApplied) {
             RotationUtils.currentRotation = savedOnTickRotation
@@ -662,6 +714,7 @@ object Scaffold : Module("Scaffold", Category.WORLD, Keyboard.KEY_I) {
     }
 
     val onTick = handler<GameTickEvent> {
+        if (!isLegacyStyle) return@handler
         pendingOnTickRotation = null
 
         val target = placeRotation?.placeInfo
@@ -726,7 +779,7 @@ object Scaffold : Module("Scaffold", Category.WORLD, Keyboard.KEY_I) {
      * 时序：GameTickEvent(排队 C08) -> MotionEvent.PRE(注入旋转) -> C08+C03 发送 -> RotationUpdateEvent(还原)。
      */
     val onMotion = handler<MotionEvent> { event ->
-        if (event.eventState != EventState.PRE || !state || !isOnTickRotation) return@handler
+        if (!isLegacyStyle || event.eventState != EventState.PRE || !state || !isOnTickRotation) return@handler
 
         val rotation = pendingOnTickRotation ?: return@handler
         pendingOnTickRotation = null
@@ -740,7 +793,7 @@ object Scaffold : Module("Scaffold", Category.WORLD, Keyboard.KEY_I) {
     }
 
     val onSneakSlowDown = handler<SneakSlowDownEvent> { event ->
-        if (!isEagleEnabled || eagle != "Normal") {
+        if (!isLegacyStyle || !isEagleEnabled || eagle != "Normal") {
             return@handler
         }
 
@@ -749,6 +802,7 @@ object Scaffold : Module("Scaffold", Category.WORLD, Keyboard.KEY_I) {
     }
 
     val onMovementInput = handler<MovementInputEvent> { event ->
+        if (!isLegacyStyle) return@handler
         val player = mc.thePlayer ?: return@handler
 
         // Clutch 冻结期间清空所有移动输入
@@ -1125,6 +1179,15 @@ object Scaffold : Module("Scaffold", Category.WORLD, Keyboard.KEY_I) {
 
     // Disabling module
     override fun onDisable() {
+        resetMarkState()
+        if (scaffoldStyle == "SSNG") {
+            ScaffoldSSNG.onDisable()
+            return
+        }
+        disableLegacy()
+    }
+
+    private fun disableLegacy() {
         // 若在放置 tick 中途关闭，先把临时注入的服务端旋转还原，避免永久卡在放置角度
         if (onTickRotationApplied) {
             RotationUtils.currentRotation = savedOnTickRotation
@@ -1165,9 +1228,7 @@ object Scaffold : Module("Scaffold", Category.WORLD, Keyboard.KEY_I) {
 
         resetClutch()
 
-        lastMarkPos = null
-        fadingMarks.clear()
-        onyxAnimator.reset()
+        resetMarkState()
 
         SilentHotbar.resetSlot(this)
 
@@ -1178,6 +1239,7 @@ object Scaffold : Module("Scaffold", Category.WORLD, Keyboard.KEY_I) {
 
     // Entity movement event
     val onMove = handler<MoveEvent> { event ->
+        if (!isLegacyStyle) return@handler
         val player = mc.thePlayer ?: return@handler
 
         // Clutch 冻结期间直接取消位移，把玩家定在原地
@@ -1197,26 +1259,25 @@ object Scaffold : Module("Scaffold", Category.WORLD, Keyboard.KEY_I) {
 
     // Clutch 冻结期间扣住所有发包，解除时统一放出（服务器视角只是卡顿）
     val onClutchPacket = handler<PacketEvent> { event ->
-        if (!clutchFrozen) return@handler
+        if (!isLegacyStyle || !clutchFrozen) return@handler
 
         BlinkUtils.blink(event.packet, event, sent = true, receive = false)
     }
 
     // 切换世界时丢弃冻结期间积压的旧世界包并复位 Clutch 状态
     val onClutchWorld = handler<WorldEvent> {
+        if (!isLegacyStyle) return@handler
         if (clutchFrozen) BlinkUtils.clear()
 
         clutchActive = false
         clutchFrozen = false
         clutchFrozenTicks = 0
 
-        lastMarkPos = null
-        fadingMarks.clear()
-        onyxAnimator.reset()
+        resetMarkState()
     }
 
     val jumpHandler = handler<JumpEvent> { event ->
-        if (!jumpStrafe) return@handler
+        if (!isLegacyStyle || !jumpStrafe) return@handler
 
         if (event.eventState == EventState.POST) {
             MovementUtils.strafe(
@@ -1229,20 +1290,22 @@ object Scaffold : Module("Scaffold", Category.WORLD, Keyboard.KEY_I) {
     val onRender3D = handler<Render3DEvent> {
         val player = mc.thePlayer ?: return@handler
 
-        val shouldBother =
-            !(shouldGoDown || scaffoldMode == "Expand" && expandLength > 1) && extraClicks && (player.isMoving || MovementUtils.speed > 0.03)
+        if (isLegacyStyle) {
+            val shouldBother =
+                !(shouldGoDown || scaffoldMode == "Expand" && expandLength > 1) && extraClicks && (player.isMoving || MovementUtils.speed > 0.03)
 
-        if (shouldBother) {
-            currRotation.let {
-                performBlockRaytrace(it, mc.playerController.blockReachDistance)?.let { raytrace ->
-                    val timePassed = System.currentTimeMillis() - extraClick.lastClick >= extraClick.delay
+            if (shouldBother) {
+                currRotation.let {
+                    performBlockRaytrace(it, mc.playerController.blockReachDistance)?.let { raytrace ->
+                        val timePassed = System.currentTimeMillis() - extraClick.lastClick >= extraClick.delay
 
-                    if (raytrace.typeOfHit.isBlock && timePassed) {
-                        extraClick = ExtraClickInfo(
-                            TimeUtils.randomClickDelay(extraClickCPS.first, extraClickCPS.last),
-                            System.currentTimeMillis(),
-                            extraClick.clicks + 1
-                        )
+                        if (raytrace.typeOfHit.isBlock && timePassed) {
+                            extraClick = ExtraClickInfo(
+                                TimeUtils.randomClickDelay(extraClickCPS.first, extraClickCPS.last),
+                                System.currentTimeMillis(),
+                                extraClick.clicks + 1
+                            )
+                        }
                     }
                 }
             }
@@ -1252,24 +1315,29 @@ object Scaffold : Module("Scaffold", Category.WORLD, Keyboard.KEY_I) {
             return@handler
         }
 
-        var markPos: BlockPos? = null
+        val markPos: BlockPos? = if (isLegacyStyle) {
+            var legacyMarkPos: BlockPos? = null
 
-        repeat(if (scaffoldMode == "Expand") expandLength + 1 else 2) {
-            if (markPos != null) return@repeat
+            repeat(if (scaffoldMode == "Expand") expandLength + 1 else 2) {
+                if (legacyMarkPos != null) return@repeat
 
-            val yaw = player.rotationYaw.toRadiansD()
-            val x = if (omniDirectionalExpand) -sin(yaw).roundToInt() else player.horizontalFacing.directionVec.x
-            val z = if (omniDirectionalExpand) cos(yaw).roundToInt() else player.horizontalFacing.directionVec.z
-            val blockPos = BlockPos(
-                player.posX + x * it,
-                if (shouldKeepLaunchPosition && launchY <= player.posY) launchY - 1.0 else player.posY - (if (player.posY == player.posY + 0.5) 0.0 else 1.0) - if (shouldGoDown) 1.0 else 0.0,
-                player.posZ + z * it
-            )
-            val placeInfo = PlaceInfo.get(blockPos)
+                val yaw = player.rotationYaw.toRadiansD()
+                val x = if (omniDirectionalExpand) -sin(yaw).roundToInt() else player.horizontalFacing.directionVec.x
+                val z = if (omniDirectionalExpand) cos(yaw).roundToInt() else player.horizontalFacing.directionVec.z
+                val blockPos = BlockPos(
+                    player.posX + x * it,
+                    if (shouldKeepLaunchPosition && launchY <= player.posY) launchY - 1.0 else player.posY - (if (player.posY == player.posY + 0.5) 0.0 else 1.0) - if (shouldGoDown) 1.0 else 0.0,
+                    player.posZ + z * it
+                )
+                val placeInfo = PlaceInfo.get(blockPos)
 
-            if (blockPos.isReplaceable && placeInfo != null) {
-                markPos = blockPos
+                if (blockPos.isReplaceable && placeInfo != null) {
+                    legacyMarkPos = blockPos
+                }
             }
+            legacyMarkPos
+        } else {
+            ScaffoldSSNG.markPosition
         }
 
         if (markStyle == "Onyx") {
@@ -1281,6 +1349,13 @@ object Scaffold : Module("Scaffold", Category.WORLD, Keyboard.KEY_I) {
 
     // Onyx 动画器（MarkStyle == "Onyx" 时使用）
     private val onyxAnimator = OnyxBlockAnimator()
+
+    /** 清空所有 Mark 动画状态（切换模式 / 关闭模块 / 切换世界时调用）。 */
+    private fun resetMarkState() {
+        lastMarkPos = null
+        fadingMarks.clear()
+        onyxAnimator.reset()
+    }
 
     /** Mark 目标方块的 SelectedBoundingBox（方块真实模型边界，如台阶/楼梯）。 */
     private fun markAABB(blockPos: BlockPos): AxisAlignedBB? {
@@ -1376,8 +1451,29 @@ object Scaffold : Module("Scaffold", Category.WORLD, Keyboard.KEY_I) {
         when (markStyle) {
             "CornerFrame" -> drawMarkCornerFrame(blockPos, color, scale)
             "RingPulse" -> drawMarkRingPulse(blockPos, color)
+            "SSNG" -> drawMarkSsnG(blockPos, color)
             else -> drawMarkBox(blockPos, color, scale)
         }
+    }
+
+    /** SSNG 样式：完整方块填充 + 边框（原 SSNG Mark 外观，共用 MarkColor）。 */
+    private fun drawMarkSsnG(blockPos: BlockPos, color: Color) {
+        val bb = scaledMarkBB(blockPos, 1f)
+
+        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA)
+        RenderUtils.enableGlCap(GL11.GL_BLEND)
+        RenderUtils.disableGlCap(GL11.GL_TEXTURE_2D, GL11.GL_DEPTH_TEST)
+        GL11.glDepthMask(false)
+        RenderUtils.glColor(color)
+        RenderUtils.drawFilledBox(bb)
+
+        GL11.glLineWidth(1f)
+        RenderUtils.enableGlCap(GL11.GL_LINE_SMOOTH)
+        RenderUtils.glColor(color)
+        RenderUtils.drawSelectionBoundingBox(bb)
+
+        RenderUtils.resetCaps()
+        GL11.glDepthMask(true)
     }
 
     /** 围绕方块中心按 scale 缩放后的 AABB。 */

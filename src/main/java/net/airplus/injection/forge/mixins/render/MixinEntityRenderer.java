@@ -9,6 +9,7 @@ import com.google.common.base.Predicates;
 import com.viaversion.viaversion.api.protocol.version.ProtocolVersion;
 import net.airplus.event.EventManager;
 import net.airplus.event.Render3DEvent;
+import net.airplus.event.UpdateFoVEvent;
 import net.airplus.features.module.modules.combat.Backtrack;
 import net.airplus.features.module.modules.misc.OverrideRaycast;
 import net.airplus.features.module.modules.player.Reach;
@@ -51,6 +52,7 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.*;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -930,5 +932,15 @@ public abstract class MixinEntityRenderer {
         AntiBlind module = AntiBlind.INSTANCE;
 
         return (!module.handleEvents() || !module.getConfusionEffect()) && instance.isPotionActive(potion);
+    }
+
+    @Inject(method = "getFOVModifier", at = @At("RETURN"), cancellable = true)
+    private void injectSSNGFov(float partialTicks, boolean useFovSetting, CallbackInfoReturnable<Float> cir) {
+        UpdateFoVEvent event = new UpdateFoVEvent(cir.getReturnValue());
+        EventManager.INSTANCE.call(event);
+        float fov = event.getFov();
+        if (fov != cir.getReturnValue()) {
+            cir.setReturnValue(fov);
+        }
     }
 }

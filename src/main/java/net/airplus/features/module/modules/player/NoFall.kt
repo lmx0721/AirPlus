@@ -33,6 +33,7 @@ object NoFall : Module("NoFall", Category.PLAYER) {
         Cancel,
         MLG,
         Blink,
+        Jump,
 
         // AAC
         AAC,
@@ -92,6 +93,9 @@ object NoFall : Module("NoFall", Category.PLAYER) {
 
     // Rise（Ported from Rise GrimServer19NoFall）
     val riseNewestGrim by boolean("Rise-NewestGrim", false) { mode == "Rise" }
+
+    // jump（Ported from Southside NoFall）
+    val jumpDistance by float("JumpFallDistance", 3f, 1f..15f) { mode == "jump" }
 
     var currentMlgBlock: BlockPos? = null
     var retrievingPos: Vec3? = null
